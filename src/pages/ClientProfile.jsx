@@ -1,0 +1,869 @@
+import React, { useState, useEffect } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { db } from '../firebase/config';
+import { doc, getDoc, updateDoc, deleteDoc, collection, query, where, orderBy, getDocs, addDoc, serverTimestamp, onSnapshot, limit } from 'firebase/firestore';
+import { useAuth } from '../context/AuthContext';
+import Sidebar from '../components/layout/Sidebar';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
+import { Target, ChevronRight, X, Star, Clock, Check, History, ScrollText, ChevronLeft } from 'lucide-react';
+
+function ClientProfile() {
+  const { clientId } = useParams();
+  const { currentUser } = useAuth();
+  const navigate = useNavigate();
+  const [client, setClient] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [isEditing, setIsEditing] = useState(false);
+  const [availablePrograms, setAvailablePrograms] = useState([]);
+  const [activeAssignment, setActiveAssignment] = useState(null);
+  const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
+  const [selectedProgramToAssign, setSelectedProgramToAssign] = useState(null);
+  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [durationWeeks, setDurationWeeks] = useState('4');
+  const [selectedDays, setSelectedDays] = useState([]);
+  const [editData, setEditData] = useState({});
+  const [sessions, setSessions] = useState([]);
+  const [expandedSession, setExpandedSession] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [chartMode, setChartMode] = useState('weight');
+  const [selectedExProgress, setSelectedExProgress] = useState('');
+  const [historyTab, setHistoryTab] = useState('workouts');
+  const [allAssignments, setAllAssignments] = useState([]);
+  const [performanceGoals, setPerformanceGoals] = useState([]);
+  const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
+  const [customTagInput, setCustomTagInput] = useState('');
+  const [newGoalData, setNewGoalData] = useState({ 
+    type: 'performance', 
+    exercise: '', 
+    title: '', 
+    target: '', 
+    unit: 'kg', 
+    duration: '4' 
+  });
+
+  const openAssignModal = () => {
+    if (activeAssignment) {
+      setStartDate(activeAssignment.startDate || new Date().toISOString().split('T')[0]);
+      setDurationWeeks(activeAssignment.durationWeeks?.toString() || '4');
+      setSelectedDays(activeAssignment.trainingDays || []);
+      const currentProg = availablePrograms.find(p => p.id === activeAssignment.programId);
+      if (currentProg) setSelectedProgramToAssign(currentProg);
+    } else {
+      setStartDate(new Date().toISOString().split('T')[0]);
+      setDurationWeeks('4');
+      setSelectedDays([]);
+      setSelectedProgramToAssign(null);
+    }
+    setIsAssignModalOpen(true);
+  };
+
+  useEffect(() => {
+    let unsubscribeAssignment, unsubscribeGoals;
+
+    const fetchClient = async () => {
+      if (!currentUser || !clientId) return;
+      try {
+        const docRef = doc(db, 'clients', clientId);
+        const docSnap = await getDoc(docRef);
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          setClient(data);
+          setNewGoalData(prev => ({ ...prev, unit: data.unitPreference || 'kg' }));
+          setEditData(data);
+        } else {
+          navigate('/');
+        }
+      } catch (error) {
+        if (error.code === 'permission-denied') {
+          console.warn("Athlete access denied or athlete no longer exists.");
+        } else {
+          console.error("fetchClient Error", error);
+        }
+        navigate('/'); // Redirect to roster if permissions fail or error occurs
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    const fetchSessions = async () => {
+      if (!currentUser) return;
+      try {
+        const q = query(
+          collection(db, 'sessions'),
+          where('clientId', '==', clientId),
+          where('coachId', '==', currentUser.uid),
+          orderBy('date', 'desc')
+        );
+        const querySnapshot = await getDocs(q);
+        setSessions(querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+      } catch (error) {
+        console.error("fetchSessions Error", error);
+      }
+    };
+
+    const fetchProgramming = async () => {
+      if (!currentUser || !clientId) return;
+      try {
+        const progQ = query(collection(db, 'programs'), where('coachId', '==', currentUser.uid));
+        const progSnap = await getDocs(progQ);
+        setAvailablePrograms(progSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+
+        const assignQ = query(
+          collection(db, 'programAssignments'),
+          where('clientId', '==', clientId),
+          where('coachId', '==', currentUser.uid)
+        );
+
+        unsubscribeAssignment = onSnapshot(assignQ, (snapshot) => {
+          const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+          list.sort((a, b) => (b.assignedAt?.seconds || 0) - (a.assignedAt?.seconds || 0));
+          setAllAssignments(list);
+          const active = list.find(a => a.status === 'active');
+          setActiveAssignment(active || null);
+        }, (err) => {
+          console.warn("ClientProfile assign snapshot error:", err);
+        });
+      } catch (e) {
+        console.error("fetchProgramming Error", e);
+      }
+    };
+
+    const fetchGoals = () => {
+      if (!currentUser || !clientId) return;
+      const q = query(
+        collection(db, 'clients', clientId, 'performanceGoals')
+      );
+      return onSnapshot(q, (snapshot) => {
+        const goalList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        goalList.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        setPerformanceGoals(goalList);
+      }, (err) => {
+        console.warn("Goals snapshot error:", err);
+      });
+    };
+
+    fetchClient();
+    fetchSessions();
+    fetchProgramming();
+    unsubscribeGoals = fetchGoals();
+
+    return () => {
+      if (unsubscribeAssignment) unsubscribeAssignment();
+      if (unsubscribeGoals) unsubscribeGoals();
+    };
+  }, [clientId, navigate, currentUser]);
+
+  const activityData = React.useMemo(() => {
+    const days = [];
+    const sessionDates = sessions.map(s => s.date?.toDate().toDateString());
+    for (let i = 34; i >= 0; i--) {
+      const date = new Date();
+      date.setDate(date.getDate() - i);
+      days.push({ hasWorkout: sessionDates.includes(date.toDateString()), date: date });
+    }
+    return days;
+  }, [sessions]);
+
+  const volumeData = React.useMemo(() => {
+    return sessions
+      .map((s, index) => {
+        const totalVolume = s.exercises.reduce((acc, ex) => 
+          acc + ex.sets.reduce((sAcc, s) => sAcc + ((parseFloat(s.weight) || 0) * (parseInt(s.reps) || 0)), 0)
+        , 0);
+        const displayDate = s.date?.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) || 'Logged';
+        return { displayDate, volume: totalVolume, timestamp: s.date?.toMillis() || Date.now(), chartKey: `${displayDate}-${index}` };
+      })
+      .sort((a, b) => a.timestamp - b.timestamp);
+  }, [sessions]);
+
+  const assignmentsWithStats = React.useMemo(() => {
+    return allAssignments.map(a => {
+      const start = new Date(a.startDate + 'T00:00:00');
+      const end = a.completedAt?.toDate() || new Date();
+      const blockSessions = sessions.filter(s => {
+        const d = s.date?.toDate();
+        return d && d >= start && (a.status === 'active' || d <= end);
+      });
+      const totalExpected = (parseInt(a.durationWeeks) || 4) * (a.trainingDays?.length || 0);
+      return {
+        ...a,
+        completed: blockSessions.length,
+        total: totalExpected,
+        percentage: totalExpected > 0 ? Math.min(100, Math.round((blockSessions.length / totalExpected) * 100)) : 0
+      };
+    });
+  }, [allAssignments, sessions]);
+
+  const activeAssignmentStats = assignmentsWithStats.find(a => a.status === 'active') || null;
+
+  const nutritionData = React.useMemo(() => {
+    return sessions
+      .filter(s => s.calories || s.protein)
+      .map((s, index) => {
+        const displayDate = s.date?.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) || 'Logged';
+        return { displayDate, calories: s.calories || 0, protein: s.protein || 0, timestamp: s.date?.toMillis() || Date.now(), chartKey: `${displayDate}-${index}` };
+      })
+      .sort((a, b) => a.timestamp - b.timestamp);
+  }, [sessions]);
+
+  const weightData = React.useMemo(() => {
+    if (!client) return [];
+    const dataPoints = [];
+    const startWeight = parseFloat(client.initialWeight);
+    if (!isNaN(startWeight) && startWeight > 0) {
+      dataPoints.push({ date: 'Start', weight: Number(startWeight), timestamp: (client.createdAt?.toMillis() || 0) - 1 });
+    }
+    const historicalWeights = sessions
+      .filter(s => s.bodyWeight !== undefined && s.bodyWeight !== null && !isNaN(parseFloat(s.bodyWeight)))
+      .map(s => ({
+        date: s.date?.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) || 'Logged',
+        weight: Number(s.bodyWeight),
+        timestamp: s.date?.toMillis() || Date.now()
+      }));
+    const uniqueDayData = [...dataPoints, ...historicalWeights]
+      .sort((a, b) => a.timestamp - b.timestamp)
+      .reduce((acc, current) => {
+        const existingIndex = acc.findIndex(item => String(item.date).trim() === String(current.date).trim());
+        if (existingIndex >= 0) acc[existingIndex] = current; else acc.push(current);
+        return acc;
+      }, []);
+    return uniqueDayData.map(({ date, weight }, index) => ({ displayDate: date, weight, chartKey: `${date}-${index}` }));
+  }, [client, sessions]);
+
+  const chartDomain = React.useMemo(() => {
+    if (weightData.length === 0) return ['auto', 'auto'];
+    const weights = weightData.map(d => d.weight);
+    if (client.goalWeight && !isNaN(parseFloat(client.goalWeight))) weights.push(parseFloat(client.goalWeight));
+    return [Math.floor(Math.min(...weights) - 3), Math.ceil(Math.max(...weights) + 3)];
+  }, [weightData, client]);
+
+  const stats = React.useMemo(() => {
+    if (!client || weightData.length === 0) return null;
+    const currentWeight = weightData[weightData.length - 1].weight;
+    const startWeight = weightData[0].weight;
+    const totalChange = (currentWeight - startWeight).toFixed(1);
+    let remainingToGoal = null;
+    let progressPercentage = 0;
+    if (client.goalWeight && !isNaN(parseFloat(client.goalWeight))) {
+      const goal = parseFloat(client.goalWeight);
+      remainingToGoal = (currentWeight - goal).toFixed(1);
+      if (startWeight !== goal) {
+        if (client.goal === 'Fat Loss' && startWeight > goal) progressPercentage = ((startWeight - currentWeight) / (startWeight - goal)) * 100;
+        else if (startWeight < goal) progressPercentage = ((currentWeight - startWeight) / (goal - startWeight)) * 100;
+      }
+    }
+    return { current: currentWeight, change: totalChange, remaining: remainingToGoal, isLoss: totalChange < 0, progressPercentage: Math.max(0, progressPercentage), isGoalReached: progressPercentage >= 100 };
+  }, [client, weightData]);
+
+  const personalBests = React.useMemo(() => {
+    const pbs = {};
+    sessions.forEach(session => {
+      session.exercises.forEach(ex => {
+        const exerciseName = ex.name.trim().toLowerCase();
+        if (!exerciseName) return;
+        ex.sets.forEach(set => {
+          const w = parseFloat(set.weight) || 0;
+          const r = parseInt(set.reps) || 0;
+          const e1rm = r > 1 ? w * (1 + r / 30) : w;
+          if (w > 0 && (!pbs[exerciseName] || e1rm > pbs[exerciseName].e1rm)) {
+            pbs[exerciseName] = { name: ex.name, weight: w, reps: r, e1rm, date: session.date?.toDate() };
+          }
+        });
+      });
+    });
+    return Object.values(pbs).sort((a, b) => b.e1rm - a.e1rm);
+  }, [sessions]);
+
+  const sessionIntensityStats = React.useMemo(() => {
+    const volumes = sessions.map(s => s.exercises.reduce((acc, ex) => acc + ex.sets.reduce((sAcc, s) => sAcc + ((parseFloat(s.weight) || 0) * (parseInt(s.reps) || 0)), 0), 0));
+    return { max: Math.max(...volumes, 0), avg: volumes.length ? volumes.reduce((a, b) => a + b, 0) / volumes.length : 0 };
+  }, [sessions]);
+
+  const getIntensityEmoji = (volume) => {
+    if (volume === 0) return null;
+    const max = sessionIntensityStats.max;
+    if (volume >= max * 0.9) return { emoji: '🔥', label: 'Max Effort' };
+    if (volume >= max * 0.7) return { emoji: '⚡', label: 'High Intensity' };
+    if (volume >= max * 0.4) return { emoji: '💪', label: 'Moderate' };
+    return { emoji: '🧊', label: 'Recovery' };
+  };
+
+  const exerciseProgressData = React.useMemo(() => {
+    if (!selectedExProgress) return [];
+    return sessions
+      .filter(s => s.exercises.some(ex => ex.name.toLowerCase() === selectedExProgress.toLowerCase()))
+      .map((s, index) => {
+        const ex = s.exercises.find(e => e.name.toLowerCase() === selectedExProgress.toLowerCase());
+        const weights = ex.sets.map(set => parseFloat(set.weight) || 0).filter(w => w > 0);
+        const maxWeight = weights.length > 0 ? Math.max(...weights) : 0;
+        const displayDate = s.date?.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        return { displayDate, weight: maxWeight, timestamp: s.date?.toMillis(), chartKey: `${displayDate}-${index}` };
+      })
+      .filter(d => d.weight > 0)
+      .sort((a, b) => a.timestamp - b.timestamp);
+  }, [sessions, selectedExProgress]);
+
+  const filteredSessions = React.useMemo(() => {
+    if (!searchTerm.trim()) return sessions;
+    const term = searchTerm.toLowerCase();
+    return sessions.filter(s => s.exercises.some(ex => ex.name.toLowerCase().includes(term)));
+  }, [sessions, searchTerm]);
+
+  const handleDeleteClient = async () => {
+    if (window.confirm("Delete athlete? This is permanent.")) {
+      try { await deleteDoc(doc(db, 'clients', clientId)); navigate('/'); } catch (e) { alert("Delete failed."); }
+    }
+  };
+
+  const handleDeleteSession = async (sessionId) => {
+    if (window.confirm("Delete session?")) {
+      try { await deleteDoc(doc(db, 'sessions', sessionId)); setSessions(sessions.filter(s => s.id !== sessionId)); if (expandedSession === sessionId) setExpandedSession(null); } catch (e) { alert("Delete failed."); }
+    }
+  };
+
+  const handleAssignProgram = async () => {
+    if (!currentUser || !clientId || !selectedProgramToAssign || selectedDays.length === 0) { alert("Fill all fields."); return; }
+    try {
+      if (activeAssignment) await updateDoc(doc(db, 'programAssignments', activeAssignment.id), { status: 'completed', completedAt: serverTimestamp() });
+      await addDoc(collection(db, 'programAssignments'), { programId: selectedProgramToAssign.id, programName: selectedProgramToAssign.name, clientId, coachId: currentUser.uid, assignedAt: serverTimestamp(), startDate, durationWeeks: parseInt(durationWeeks), trainingDays: selectedDays, status: 'active' });
+      setIsAssignModalOpen(false); alert("Assigned!");
+    } catch (e) { alert("Error."); }
+  };
+
+  const handleUnassignProgram = async () => {
+    if (!activeAssignment) return;
+    if (window.confirm("End training block?")) {
+      try { await updateDoc(doc(db, 'programAssignments', activeAssignment.id), { status: 'completed', completedAt: serverTimestamp() }); alert("Archived."); } catch (e) { alert("Error."); }
+    }
+  };
+
+  const handleUpdate = async (e) => {
+    e.preventDefault();
+    try {
+      const data = { 
+        ...editData, 
+        initialWeight: parseFloat(editData.initialWeight) || 0, 
+        goalWeight: parseFloat(editData.goalWeight) || 0, 
+        caloriesTarget: parseInt(editData.caloriesTarget) || 0, 
+        proteinTarget: parseInt(editData.proteinTarget) || 0 
+      };
+      await updateDoc(doc(db, 'clients', clientId), data); setClient(data); setIsEditing(false); alert('Updated!');
+    } catch (e) { alert('Update failed.'); }
+  };
+
+  const handleToggleStatus = async () => {
+    const isArchiving = client.status !== 'archived';
+    if (window.confirm(isArchiving ? "Archive this athlete? They will be moved to the Past Athletes list." : "Restore this athlete to the active roster?")) {
+      const newStatus = isArchiving ? 'archived' : 'active';
+      try {
+        await updateDoc(doc(db, 'clients', clientId), { status: newStatus });
+        setClient(prev => ({ ...prev, status: newStatus }));
+      } catch (e) {
+        alert("Status update failed.");
+      }
+    }
+  };
+
+  const toggleTag = (tag) => {
+    setEditData(prev => {
+      const tags = prev.tags || [];
+      const newTags = tags.includes(tag) ? tags.filter(t => t !== tag) : [...tags, tag];
+      return { ...prev, tags: newTags };
+    });
+  };
+
+  const addCustomTag = () => {
+    const tag = customTagInput.trim().toUpperCase();
+    if (!tag) return;
+    if (editData.customTags?.includes(tag)) {
+      setCustomTagInput('');
+      return;
+    }
+    setEditData(prev => ({
+      ...prev,
+      customTags: [...(prev.customTags || []), tag]
+    }));
+    setCustomTagInput('');
+  };
+
+  const removeCustomTag = (tagToRemove) => {
+    setEditData(prev => ({
+      ...prev,
+      customTags: (prev.customTags || []).filter(t => t !== tagToRemove)
+    }));
+  };
+
+  const handleCompleteGoal = async (goalId, currentStatus) => {
+    try {
+      const newStatus = currentStatus === 'completed' ? 'pending' : 'completed';
+      await updateDoc(doc(db, 'clients', clientId, 'performanceGoals', goalId), {
+        status: newStatus
+      });
+    } catch (e) { console.error("Error updating goal:", e); }
+  };
+
+  const handleAddGoal = async (e) => {
+    e.preventDefault();
+    const finalTitle = newGoalData.type === 'performance' ? newGoalData.exercise : newGoalData.title;
+    if (!finalTitle || (newGoalData.type !== 'milestone' && !newGoalData.target)) return;
+
+    try {
+      const payload = {
+        type: newGoalData.type,
+        title: finalTitle.trim(),
+        target: parseFloat(newGoalData.target) || 0,
+        unit: newGoalData.unit,
+        status: 'pending',
+        createdAt: serverTimestamp()
+      };
+      if (newGoalData.type === 'habit') payload.duration = parseInt(newGoalData.duration) || 4;
+
+      await addDoc(collection(db, 'clients', clientId, 'performanceGoals'), payload);
+      setNewGoalData({ 
+        type: 'performance', 
+        exercise: '', 
+        title: '', 
+        target: '', 
+        unit: client?.unitPreference || 'kg', 
+        duration: '4' 
+      });
+      setIsGoalModalOpen(false);
+    } catch (e) { console.error("Error adding goal:", e); }
+  };
+
+  if (loading) return <div className="min-h-screen bg-zinc-950 flex items-center justify-center text-zinc-500 italic">Loading...</div>;
+  if (!client) return null;
+
+  return (
+    <div className="min-h-screen bg-slate-950 flex font-sans text-white w-full max-w-full overflow-x-hidden">
+      <Sidebar />
+      <main className="flex-1 w-full min-w-0 ml-0 lg:ml-72 p-4 sm:p-6 md:p-10 lg:p-14 pt-20 lg:pt-10 pb-24 lg:pb-14 overflow-y-auto">
+        <div className="bg-zinc-900/50 backdrop-blur-md border border-zinc-800/50 rounded-2xl sm:rounded-[2.5rem] overflow-hidden shadow-2xl">
+          <div className="p-5 sm:p-10 border-b border-zinc-800/50 bg-gradient-to-r from-zinc-900 via-zinc-900 to-blue-900/10 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-6">
+            <div>
+              <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black italic uppercase tracking-tighter text-white leading-none">{client.name}</h1>
+              <p className="text-zinc-500 font-bold uppercase tracking-[0.4em] text-[10px] mt-3 flex items-center gap-2">
+                <span className={`w-2 h-2 rounded-full ${client.status === 'archived' ? 'bg-zinc-600' : 'bg-emerald-500 animate-pulse'}`}></span> 
+                {client.status === 'archived' ? 'Past Athlete Archive' : 'Active Athlete Portfolio'}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 sm:gap-3 w-full sm:w-auto">
+              <button 
+                onClick={() => navigate(`/workout/${clientId}`)} 
+                disabled={client.status === 'archived'}
+                className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-500 disabled:bg-zinc-800 disabled:text-zinc-600 disabled:shadow-none text-white text-[10px] font-black uppercase tracking-widest py-3 px-5 sm:px-8 rounded-xl sm:rounded-2xl shadow-[0_0_25px_rgba(37,99,235,0.4)]"
+              >Launch Session</button>
+              <button onClick={() => setIsEditing(!isEditing)} className="bg-zinc-950 hover:bg-zinc-800 text-white text-[10px] font-black uppercase tracking-widest py-3 px-4 sm:px-5 rounded-xl sm:rounded-2xl border border-zinc-800">{isEditing ? 'Cancel' : 'Settings'}</button>
+            </div>
+          </div>
+
+          <div className="p-4 sm:p-8">
+            {isEditing ? (
+              <div className="space-y-12">
+                <form onSubmit={handleUpdate} className="space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-4">
+                      <div><label className="block text-zinc-500 text-xs font-bold uppercase mb-2">Phone</label><input className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white outline-none focus:border-blue-500" value={editData.phone || ''} onChange={(e) => setEditData({...editData, phone: e.target.value})} /></div>
+                      <div><label className="block text-zinc-500 text-xs font-bold uppercase mb-2">Goal Weight</label><input type="number" className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white outline-none focus:border-blue-500" value={editData.goalWeight || ''} onChange={(e) => setEditData({...editData, goalWeight: e.target.value})} /></div>
+                    </div>
+                    <div className="space-y-4">
+                      <div><label className="block text-zinc-500 text-xs font-bold uppercase mb-2">Current Weight</label><input type="number" className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white outline-none focus:border-blue-500" value={editData.initialWeight || ''} onChange={(e) => setEditData({...editData, initialWeight: e.target.value})} /></div>
+                      <div><label className="block text-zinc-500 text-xs font-bold uppercase mb-2">Injuries / Notes</label><textarea className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white h-32 resize-none outline-none focus:border-blue-500" value={editData.injuries || ''} onChange={(e) => setEditData({...editData, injuries: e.target.value})} /></div>
+                    </div>
+                  </div>
+                  
+                  <div>
+                    <label className="block text-zinc-500 text-xs font-bold uppercase mb-3">Training Focus (Tags)</label>
+                    <div className="flex flex-wrap gap-2">
+                      {['Strength', 'Fat Loss', 'Muscle Gain', 'Powerlifting', 'Rehab'].map((tag) => (
+                        <button
+                          key={tag} type="button" onClick={() => toggleTag(tag)}
+                          className={`px-4 py-2 rounded-xl text-[10px] font-black border transition-all ${editData.tags?.includes(tag) ? 'bg-indigo-600 text-white border-indigo-400 shadow-lg' : 'bg-zinc-950 text-zinc-500 border-zinc-800 hover:border-zinc-700'}`}
+                        >
+                          {tag.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="pt-6 border-t border-zinc-800/50">
+                    <label className="block text-zinc-500 text-xs font-bold uppercase mb-3">Custom Segment Tags</label>
+                    <div className="flex gap-2 mb-3">
+                      <input 
+                        type="text" 
+                        value={customTagInput} 
+                        onChange={(e) => setCustomTagInput(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addCustomTag())}
+                        placeholder="E.G. POST-SURGERY" 
+                        className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 focus:border-indigo-600 outline-none text-white text-xs font-bold uppercase" 
+                      />
+                      <button type="button" onClick={addCustomTag} className="bg-zinc-800 hover:bg-zinc-700 text-indigo-400 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all">Add</button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {editData.customTags?.map((tag) => (
+                        <div key={tag} className="flex items-center gap-2 bg-indigo-600/10 border border-indigo-500/30 text-indigo-400 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest">
+                          {tag}
+                          <button type="button" onClick={() => removeCustomTag(tag)} className="hover:text-rose-500 transition-colors">
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-xl shadow-lg mt-6">Save Changes</button>
+                </form>
+
+                <div className="pt-8 border-t border-zinc-800/50">
+                  <h3 className="text-zinc-500 text-[10px] font-black uppercase tracking-[0.3em] mb-6">Danger Zone</h3>
+                  <div className="flex flex-wrap gap-4">
+                    <button 
+                      onClick={handleToggleStatus} 
+                      className="bg-zinc-950 hover:bg-indigo-950 text-indigo-400 text-[10px] font-black uppercase tracking-widest py-3 px-6 rounded-2xl border border-zinc-800 transition-colors"
+                    >
+                      {client.status === 'archived' ? 'Restore Athlete to Roster' : 'Archive Athlete'}
+                    </button>
+                    <button 
+                      onClick={handleDeleteClient} 
+                      className="bg-zinc-950 hover:bg-red-900/20 text-red-500 text-[10px] font-black uppercase tracking-widest py-3 px-6 rounded-2xl border border-zinc-800 transition-colors"
+                    >
+                      Delete Athlete Permanently
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div className="bg-zinc-950 p-5 rounded-[2rem] border border-zinc-800/50 text-center"><p className="text-zinc-500 text-[9px] font-black uppercase tracking-widest mb-2">Body Weight</p><p className="text-lg font-black italic text-blue-500">{stats?.current || client.initialWeight} {client.unitPreference}</p></div>
+                <div className="bg-zinc-950 p-5 rounded-[2rem] border border-zinc-800/50 flex flex-col justify-center"><div className="flex justify-between items-end mb-2"><p className="text-zinc-500 text-[9px] font-black uppercase tracking-widest">Goal Progress</p><span className="text-xs font-black italic text-indigo-400">{Math.round(stats?.progressPercentage || 0)}%</span></div><div className="w-full bg-zinc-900 rounded-full h-2 overflow-hidden"><div className="h-full bg-indigo-600" style={{ width: `${Math.min(100, stats?.progressPercentage || 0)}%` }}></div></div></div>
+                <div className="bg-zinc-950 p-5 rounded-[2rem] border border-zinc-800/50 text-center"><p className="text-zinc-500 text-[9px] font-black uppercase tracking-widest mb-1">Fuel Target</p><p className="text-xl font-black italic">{client.caloriesTarget || '--'} KCAL</p></div>
+                <div className="bg-zinc-950 p-5 rounded-[2rem] border border-zinc-800/50 text-center"><p className="text-zinc-500 text-[9px] font-black uppercase tracking-widest mb-1">Gap To Goal</p><p className="text-2xl font-black italic text-emerald-500">{stats?.remaining || '--'}</p></div>
+                {personalBests.length > 0 && (
+                  <div className="md:col-span-4 mt-4">
+                    <h3 className="text-zinc-400 text-sm font-bold uppercase mb-4 flex items-center gap-2">★ Strength Personal Records</h3>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      {personalBests.slice(0, 8).map((pb, idx) => (
+                        <div key={idx} className="bg-zinc-800/30 border border-zinc-800 p-3 rounded-xl"><p className="text-[10px] text-zinc-500 font-bold uppercase truncate mb-1">{pb.name}</p><div className="flex justify-between items-end"><span className="text-xl font-black italic text-white">{pb.weight}{client.unitPreference}</span><span className="text-[10px] font-black text-blue-500 bg-blue-500/10 px-1.5 rounded">{Math.round(pb.e1rm)}</span></div></div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!isEditing && (
+              <div className="mt-8 pt-8 border-t border-zinc-800/50">
+                <div className="bg-zinc-950/40 border border-zinc-800/60 p-6 rounded-[2rem] flex flex-col md:flex-row justify-between items-center gap-6 group hover:border-indigo-500/30 transition-all">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 rounded-2xl bg-indigo-600/10 flex items-center justify-center text-indigo-500"><Target size={24} /></div>
+                    <div><p className="text-zinc-500 text-[10px] font-black uppercase tracking-[0.2em] mb-0.5">Active Programming</p><h4 className="text-xl font-black italic uppercase tracking-tight text-white leading-none">{activeAssignment ? activeAssignment.programName : 'No Blueprint Assigned'}</h4>
+                      {activeAssignment && (
+                        <div className="flex items-center gap-4 mt-3">
+                          <p className="text-indigo-400 text-[9px] font-bold uppercase tracking-widest flex items-center gap-2"><Clock size={10} /> {activeAssignment.durationWeeks} Weeks</p>
+                          {activeAssignmentStats && <p className="text-white text-[9px] font-black uppercase tracking-widest border-l border-zinc-800 pl-4">{activeAssignmentStats.completed} / {activeAssignmentStats.total} SESSIONS</p>}
+                          <button onClick={handleUnassignProgram} className="text-rose-500 hover:text-rose-400 text-[8px] font-black uppercase border-l border-zinc-800 pl-4"><X size={10} strokeWidth={3} /> End Block</button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <button onClick={openAssignModal} className="bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-black uppercase py-4 px-8 rounded-xl"> {activeAssignment ? 'Update Block' : 'Assign Blueprint'}</button>
+                </div>
+              </div>
+            )}
+
+            {/* Performance Targets Section */}
+            {!isEditing && (
+              <div className="mt-6">
+                <div className="flex justify-between items-center mb-4">
+                  <h3 className="text-zinc-400 text-sm font-bold uppercase flex items-center gap-2">🎯 Lift Targets</h3>
+                  <button 
+                    onClick={() => setIsGoalModalOpen(true)}
+                    className="text-[10px] font-black text-indigo-400 hover:text-white uppercase tracking-widest transition-colors"
+                  >+ New Target</button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {performanceGoals.length > 0 ? performanceGoals.map((goal) => {
+                    // Type-aware progress calculation
+                    const progress = (() => {
+                      if (goal.status === 'completed') return 100;
+                      if (goal.type === 'performance' || !goal.type) {
+                        const pb = personalBests.find(p => p.name.toLowerCase() === (goal.title || goal.exercise || '').toLowerCase());
+                        return pb ? Math.min(100, Math.round((pb.weight / goal.target) * 100)) : 0;
+                      }
+                      if (goal.type === 'habit') {
+                        const start = goal.createdAt?.toDate() || new Date();
+                        const logged = sessions.filter(s => s.date?.toDate() >= start).length;
+                        const total = (goal.target || 0) * (goal.duration || 1);
+                        return total > 0 ? Math.min(100, Math.round((logged / total) * 100)) : 0;
+                      }
+                      if (goal.type === 'body_comp' && (goal.title || '').toLowerCase().includes('weight')) {
+                        const current = stats?.current || parseFloat(client.initialWeight) || 0;
+                        if (current === 0 || !goal.target) return 0;
+                        return Math.min(100, Math.round((current / goal.target) * 100));
+                      }
+                      return 0;
+                    })();
+
+                    return (
+                      <div key={goal.id} className="bg-zinc-800/20 border border-zinc-800 p-4 rounded-2xl relative overflow-hidden group">
+                        <div className="flex justify-between items-start mb-2">
+                          <p className="text-[10px] text-zinc-500 font-bold uppercase truncate pr-4">
+                            {goal.title || goal.exercise}
+                          </p>
+                          <div className="flex items-center gap-1">
+                             {progress >= 100 && <Star size={12} className="text-amber-500 fill-amber-500" />}
+                             <button 
+                               onClick={() => handleCompleteGoal(goal.id, goal.status)}
+                               className={`p-1 rounded transition-colors ${goal.status === 'completed' ? 'text-emerald-500' : 'text-zinc-700 hover:text-emerald-400'}`}
+                             >
+                               <Check size={12} strokeWidth={4} />
+                             </button>
+                          </div>
+                        </div>
+                        <div className="flex justify-between items-end mb-3">
+                          <span className="text-xl font-black italic">{goal.target || '--'}<span className="text-[10px] ml-0.5 opacity-50 not-italic">{goal.unit}</span></span>
+                          <span className={`text-[10px] font-black ${progress >= 100 ? 'text-emerald-500' : 'text-indigo-400'}`}>{progress}%</span>
+                        </div>
+                        {goal.type !== 'milestone' && (
+                          <div className="w-full h-1 bg-zinc-900 rounded-full overflow-hidden">
+                          <div className={`h-full transition-all duration-1000 ${progress >= 100 ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-indigo-600'}`} style={{ width: `${progress}%` }}></div>
+                        </div>
+                        )}
+                        <button 
+                          onClick={async () => { if(window.confirm("Remove target?")) await deleteDoc(doc(db, 'clients', clientId, 'performanceGoals', goal.id)) }}
+                          className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity p-1 text-zinc-600 hover:text-rose-500"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    );
+                  }) : (
+                    <div className="col-span-full py-6 border border-dashed border-zinc-800 rounded-2xl flex items-center justify-center">
+                      <p className="text-zinc-600 text-[10px] font-bold uppercase tracking-widest italic">No performance targets set</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-10">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-[2.5rem] overflow-hidden shadow-2xl p-8">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-8">
+              <div><h2 className="text-2xl font-black uppercase italic tracking-tighter text-white">Performance Intelligence</h2></div>
+              <div className="flex bg-zinc-950 border border-zinc-800 p-1 rounded-xl">
+                {['weight', 'volume', 'nutrition'].map(m => <button key={m} onClick={() => setChartMode(m)} className={`px-4 py-2 text-[10px] font-black uppercase rounded-lg transition-all ${chartMode === m ? 'bg-indigo-600 text-white' : 'text-zinc-500 hover:text-zinc-300'}`}>{m}</button>)}
+              </div>
+            </div>
+            <div className="h-[380px] w-full relative">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={chartMode === 'weight' ? weightData : chartMode === 'volume' ? volumeData : nutritionData}>
+                  <CartesianGrid strokeDasharray="1 8" stroke="#27272a" vertical={false} />
+                  <XAxis dataKey="chartKey" tickFormatter={v => v.split('-')[0]} stroke="#52525b" fontSize={10} axisLine={false} tickLine={false} />
+                  <YAxis width={45} stroke="#52525b" fontSize={10} axisLine={false} tickLine={false} domain={chartMode === 'weight' ? chartDomain : ['auto', 'auto']} />
+                  <Tooltip contentStyle={{ backgroundColor: '#09090b', border: '1px solid #27272a', borderRadius: '12px' }} />
+                  {chartMode === 'weight' && client.goalWeight && <ReferenceLine y={parseFloat(client.goalWeight)} stroke="#10b981" strokeDasharray="4 4" />}
+                  <Line type="monotone" dataKey={chartMode === 'volume' ? "volume" : chartMode === 'nutrition' ? "calories" : "weight"} stroke={chartMode === 'volume' ? "#10b981" : "#6366f1"} strokeWidth={4} dot={{ r: 5 }} />
+                  {chartMode === 'nutrition' && <Line type="monotone" dataKey="protein" stroke="#6366f1" strokeWidth={4} dot={{ r: 5 }} />}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-8">
+          <div className="flex items-center gap-8 border-b border-zinc-800 mb-8 overflow-x-auto no-scrollbar">
+            <button onClick={() => setHistoryTab('workouts')} className={`pb-4 text-xs font-black uppercase tracking-[0.2em] transition-all border-b-2 ${historyTab === 'workouts' ? 'border-indigo-500 text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>Live Sessions</button>
+            <button onClick={() => setHistoryTab('programming')} className={`pb-4 text-xs font-black uppercase tracking-[0.2em] transition-all border-b-2 ${historyTab === 'programming' ? 'border-indigo-500 text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>Programming History</button>
+          </div>
+
+          {historyTab === 'workouts' ? (
+            <div className="space-y-4">
+              {filteredSessions.map(session => (
+                <div key={session.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+                  <div onClick={() => setExpandedSession(expandedSession === session.id ? null : session.id)} className="p-6 flex justify-between items-center cursor-pointer hover:bg-zinc-800/50">
+                    <div>
+                      <p className="text-white font-bold text-lg">{session.date?.toDate().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p>
+                      <p className="text-zinc-500 text-xs font-bold uppercase tracking-wider mt-1">{session.exercises.length} Exercises • {session.duration || '--'} MIN</p>
+                    </div>
+                    <div className="text-indigo-500 font-black uppercase text-xs tracking-widest bg-indigo-500/10 px-3 py-1 rounded-full border border-indigo-500/20">{expandedSession === session.id ? 'Close' : 'View Details'}</div>
+                  </div>
+                  {expandedSession === session.id && (
+                    <div className="p-6 border-t border-zinc-800 bg-zinc-950/50 space-y-6 relative">
+                      <button onClick={(e) => { e.stopPropagation(); handleDeleteSession(session.id); }} className="absolute top-6 right-6 text-rose-500 text-xs font-bold uppercase">Delete Session</button>
+                      {session.exercises.map((ex, idx) => (
+                        <div key={idx} className="space-y-2">
+                          <h4 className="text-indigo-400 font-bold uppercase text-sm">{ex.name}</h4>
+                          <div className="flex flex-wrap gap-2">
+                            {ex.sets.map((set, sIdx) => (
+                              <div key={sIdx} className="bg-zinc-800 px-3 py-1 rounded-lg text-xs"><span className="text-zinc-500 mr-1">S{sIdx+1}:</span><span className="text-white font-bold">{set.weight}{client.unitPreference} x {set.reps}</span></div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex justify-between items-end mb-6 px-2">
+                <h2 className="text-2xl font-black uppercase italic tracking-tighter">Blueprints History</h2>
+                <p className="text-zinc-500 text-[10px] font-bold uppercase tracking-widest">Cycle Archives</p>
+              </div>
+              
+              {assignmentsWithStats.length > 0 ? (
+                assignmentsWithStats.map(a => (
+                  <div key={a.id} className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 hover:border-indigo-500/30 transition-all group">
+                    <div className="flex flex-col md:flex-row justify-between md:items-center gap-6">
+                      <div className="flex items-center gap-4">
+                        <div className={`w-12 h-12 rounded-2xl flex items-center justify-center border ${a.status === 'active' ? 'bg-indigo-600/10 border-indigo-500/20 text-indigo-500' : 'bg-zinc-950 border-zinc-800 text-zinc-600'}`}>
+                          {a.status === 'active' ? <Star size={24} /> : <History size={24} />}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 mb-1">
+                            <h4 className="text-xl font-black italic uppercase text-white leading-none">{a.programName}</h4>
+                            {a.status === 'active' && <span className="bg-indigo-500/10 text-indigo-400 text-[8px] font-black px-1.5 py-0.5 rounded border border-indigo-400/20 uppercase">Active</span>}
+                          </div>
+                          <p className="text-zinc-500 text-[10px] font-bold uppercase tracking-[0.2em]">
+                            Launched: {a.startDate} • {a.durationWeeks} Weeks
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex-1 max-w-xs">
+                        <div className="flex justify-between items-end mb-2">
+                          <span className="text-zinc-500 text-[10px] font-black uppercase tracking-widest">Compliance</span>
+                          <span className="text-white font-black italic text-xs">{a.percentage}%</span>
+                        </div>
+                        <div className="w-full h-1 bg-zinc-950 rounded-full overflow-hidden border border-zinc-800">
+                          <div 
+                            className={`h-full transition-all duration-1000 ${a.percentage >= 80 ? 'bg-emerald-500' : a.status === 'active' ? 'bg-indigo-600' : 'bg-zinc-700'}`}
+                            style={{ width: `${a.percentage}%` }}
+                          ></div>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p className="text-zinc-500 text-[9px] font-black uppercase tracking-widest mb-1">Utilization</p>
+                        <p className="text-white font-black italic text-lg leading-none">
+                          {a.completed} / {a.total} <span className="text-[10px] text-zinc-600 not-italic">SESSIONS</span>
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="text-center py-20 border-2 border-dashed border-zinc-800 rounded-[3rem]">
+                  <ScrollText size={48} className="text-zinc-800 mx-auto mb-4" />
+                  <p className="text-zinc-600 font-black uppercase text-xs tracking-widest italic">No assignment history found.</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </main>
+
+      {isAssignModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-xl">
+          <div className="bg-zinc-900 border border-zinc-800 w-full max-w-md rounded-[2.5rem] p-10 shadow-2xl relative">
+            <button onClick={() => setIsAssignModalOpen(false)} className="absolute top-8 right-8 text-zinc-500 hover:text-white"><X size={24} /></button>
+            <h2 className="text-3xl font-black italic uppercase text-white mb-2">Assign <span className="text-indigo-600">Program</span></h2>
+            <div className="grid grid-cols-2 gap-4 mb-8">
+              <div><label className="block text-zinc-500 text-[10px] font-black uppercase mb-2">Launch Date</label><input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white text-sm" /></div>
+              <div><label className="block text-zinc-500 text-[10px] font-black uppercase mb-2">Weeks</label><select value={durationWeeks} onChange={e => setDurationWeeks(e.target.value)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white text-sm"><option value="4">4 Weeks</option><option value="8">8 Weeks</option><option value="12">12 Weeks</option></select></div>
+            </div>
+            <div className="space-y-3 mb-8">
+              <label className="block text-zinc-500 text-[10px] font-black uppercase">Training Days</label>
+              <div className="flex justify-between gap-1">
+                {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
+                  <button key={day} onClick={() => setSelectedDays(prev => prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day])} className={`flex-1 py-3 rounded-xl text-[10px] font-black border ${selectedDays.includes(day) ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-zinc-950 text-zinc-500 border-zinc-800'}`}>{day[0]}</button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-3 max-h-[40vh] overflow-y-auto custom-scrollbar">
+              {availablePrograms.map(prog => (
+                <button key={prog.id} onClick={() => setSelectedProgramToAssign(prog)} className={`w-full flex items-center justify-between p-5 rounded-2xl border ${selectedProgramToAssign?.id === prog.id ? 'bg-indigo-600/20 border-indigo-500/50' : 'bg-zinc-950 border-zinc-800'}`}><p className="text-white font-bold text-sm">{prog.name}</p><ChevronRight size={16} /></button>
+              ))}
+            </div>
+            <button onClick={handleAssignProgram} disabled={!selectedProgramToAssign} className="w-full bg-indigo-600 hover:bg-indigo-500 py-4 rounded-2xl text-[10px] font-black uppercase mt-8">Confirm Assignment</button>
+          </div>
+        </div>
+      )}
+
+      {/* New Goal Modal */}
+      {isGoalModalOpen && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-xl">
+          <div className="bg-zinc-900 border border-zinc-800 w-full max-w-sm rounded-[2.5rem] p-10 shadow-2xl relative">
+            <button onClick={() => setIsGoalModalOpen(false)} className="absolute top-8 right-8 text-zinc-500 hover:text-white transition-colors">
+              <X size={24} />
+            </button>
+            <h2 className="text-3xl font-black italic uppercase text-white mb-6">Set <span className="text-indigo-600">Target</span></h2>
+            
+            <div className="flex gap-1 mb-8 bg-zinc-950 p-1 rounded-2xl border border-zinc-800">
+              {['performance', 'body_comp', 'habit', 'milestone'].map(t => (
+                <button 
+                  key={t} type="button"
+                  onClick={() => setNewGoalData(prev => ({ 
+                    ...prev, 
+                    type: t, 
+                    unit: t === 'body_comp' ? '%' : t === 'habit' ? 'Sess/Wk' : (client?.unitPreference || 'kg') 
+                  }))}
+                  className={`flex-1 py-2 rounded-xl text-[7px] font-black uppercase tracking-widest border transition-all ${newGoalData.type === t ? 'bg-indigo-600 border-indigo-400 text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}
+                >
+                  {t.replace('_', ' ')}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleAddGoal} className="space-y-6">
+              {newGoalData.type === 'performance' ? (
+                <div>
+                  <label className="block text-zinc-500 text-[10px] font-black uppercase tracking-widest mb-2">Exercise</label>
+                  <input 
+                    list="exercise-suggestions" placeholder="E.G. SQUAT" value={newGoalData.exercise} onChange={e => setNewGoalData({...newGoalData, exercise: e.target.value})}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white font-bold uppercase text-sm focus:border-indigo-600 outline-none"
+                  />
+                  <datalist id="exercise-suggestions">
+                    {personalBests.map(pb => <option key={pb.name} value={pb.name.toUpperCase()} />)}
+                  </datalist>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-zinc-500 text-[10px] font-black uppercase tracking-widest mb-2">Goal Title</label>
+                  <input 
+                    placeholder="E.G. HALF MARATHON" value={newGoalData.title} onChange={e => setNewGoalData({...newGoalData, title: e.target.value})}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white font-bold uppercase text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+              )}
+
+              {newGoalData.type !== 'milestone' && (
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-zinc-500 text-[10px] font-black uppercase tracking-widest mb-2">{newGoalData.type === 'habit' ? 'Sess / Wk' : 'Target'}</label>
+                    <input type="number" placeholder="0" value={newGoalData.target} onChange={e => setNewGoalData({...newGoalData, target: e.target.value})} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white font-black italic text-xl focus:border-indigo-600 outline-none" />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-500 text-[10px] font-black uppercase tracking-widest mb-2">{newGoalData.type === 'habit' ? 'Duration (Wks)' : 'Unit'}</label>
+                    <input 
+                      type={newGoalData.type === 'habit' ? 'number' : 'text'} 
+                      value={newGoalData.type === 'habit' ? newGoalData.duration : newGoalData.unit} 
+                      onChange={e => setNewGoalData({...newGoalData, [newGoalData.type === 'habit' ? 'duration' : 'unit']: e.target.value})} 
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white text-sm focus:border-indigo-600 outline-none" 
+                    />
+                  </div>
+                </div>
+              )}
+              <button type="submit" className="w-full bg-indigo-600 hover:bg-indigo-500 py-4 rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-indigo-600/20">Establish Target</button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default ClientProfile;

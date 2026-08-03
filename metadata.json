@@ -1,0 +1,6 @@
+{
+  "name": "LAKAS Gym Coach Tracker",
+  "description": "Premium gym coach tracker application for client management, workout logging, schedules, and analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
