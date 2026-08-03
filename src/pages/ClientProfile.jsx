@@ -5,7 +5,11 @@ import { doc, getDoc, updateDoc, deleteDoc, collection, query, where, orderBy, g
 import { useAuth } from '../context/AuthContext';
 import Sidebar from '../components/layout/Sidebar';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
-import { Target, ChevronRight, X, Star, Clock, Check, History, ScrollText, ChevronLeft } from 'lucide-react';
+import { 
+  Target, ChevronRight, X, Star, Clock, Check, History, ScrollText, ChevronLeft,
+  Trophy, Award, Flame, Play, Share2, Sparkles, Calendar, Dumbbell, Video, User,
+  Download, CheckCircle2, Activity, ShieldCheck, Zap
+} from 'lucide-react';
 
 function ClientProfile() {
   const { clientId } = useParams();
@@ -32,6 +36,122 @@ function ClientProfile() {
   const [performanceGoals, setPerformanceGoals] = useState([]);
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
   const [customTagInput, setCustomTagInput] = useState('');
+  const [records, setRecords] = useState([]);
+  const [selectedCertPR, setSelectedCertPR] = useState(null);
+  const [videoModalUrl, setVideoModalUrl] = useState(null);
+  const [portalSubTab, setPortalSubTab] = useState('overview');
+  const [exportToast, setExportToast] = useState(null);
+
+  const handleDownloadCertificate = (cert) => {
+    if (!cert) return;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1200;
+      canvas.height = 800;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        alert('Canvas not supported');
+        return;
+      }
+
+      // Background Linear Gradient
+      const bgGrad = ctx.createLinearGradient(0, 0, 1200, 800);
+      bgGrad.addColorStop(0, '#020617'); // slate-950
+      bgGrad.addColorStop(0.5, '#1e1b4b'); // indigo-950
+      bgGrad.addColorStop(1, '#020617');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, 1200, 800);
+
+      // Gold Outer Border
+      ctx.strokeStyle = '#f59e0b'; // amber-500
+      ctx.lineWidth = 12;
+      ctx.strokeRect(36, 36, 1128, 728);
+
+      // Inner Accent Border
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.3)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(52, 52, 1096, 696);
+
+      // Corner Blocks
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(36, 36, 24, 24);
+      ctx.fillRect(1140, 36, 24, 24);
+      ctx.fillRect(36, 740, 24, 24);
+      ctx.fillRect(1140, 740, 24, 24);
+
+      // Header Banner Text
+      ctx.fillStyle = '#fbbf24'; // amber-400
+      ctx.font = '900 20px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('★ OFFICIAL VERIFIED ATHLETE RECORD ★', 600, 120);
+
+      // Main Title
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'italic 900 48px sans-serif';
+      ctx.fillText('CERTIFICATE OF ACHIEVEMENT', 600, 185);
+
+      // Decorative Divider Line
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(350, 220);
+      ctx.lineTo(850, 220);
+      ctx.stroke();
+
+      // Awarded To Label
+      ctx.fillStyle = '#94a3b8'; // slate-400
+      ctx.font = '700 22px sans-serif';
+      ctx.fillText('THIS CERTIFIES THAT ATHLETE', 600, 275);
+
+      // Athlete Name
+      ctx.fillStyle = '#fef08a'; // yellow-200
+      ctx.font = 'italic 900 60px sans-serif';
+      const clientName = (cert.clientName || client?.name || 'ATHLETE').toUpperCase();
+      ctx.fillText(clientName, 600, 355);
+
+      // Sub-label
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 22px sans-serif';
+      ctx.fillText('HAS OFFICIALLY ACHIEVED A PERSONAL RECORD IN', 600, 430);
+
+      // Exercise
+      ctx.fillStyle = '#38bdf8'; // sky-400
+      ctx.font = 'italic 900 52px sans-serif';
+      ctx.fillText((cert.exercise || 'LIFT').toUpperCase(), 600, 500);
+
+      // Weight & Reps
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'italic 900 76px sans-serif';
+      const weightText = `${cert.weight}${cert.unit || client?.unitPreference || 'kg'} × ${cert.reps} ${cert.reps === 1 ? 'REP' : 'REPS'}`;
+      ctx.fillText(weightText, 600, 610);
+
+      // Footer
+      ctx.fillStyle = '#64748b'; // slate-500
+      ctx.font = '700 18px sans-serif';
+      const dateText = cert.date ? `LOGGED ON ${cert.date}` : `LOGGED ON ${new Date().toLocaleDateString()}`;
+      ctx.fillText(`${dateText} • LAKAS ATHLETIC CREW • VERIFIED COACH STAMP`, 600, 710);
+
+      // Trigger File Download
+      const dataUrl = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.download = `PR_Certificate_${clientName.replace(/\s+/g, '_')}_${(cert.exercise || 'PR').replace(/\s+/g, '_')}.png`;
+      a.href = dataUrl;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+
+      // Clipboard Summary
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(`🏆 PR CERTIFICATE: ${clientName} - ${cert.exercise}: ${cert.weight}${cert.unit || 'kg'} x ${cert.reps} reps! Verified by LAKAS Athletic System.`);
+      }
+
+      setExportToast('PR Certificate image downloaded & summary copied to clipboard!');
+      setTimeout(() => setExportToast(null), 4000);
+    } catch (err) {
+      console.error('Error generating PR certificate PNG:', err);
+      alert('Failed to generate PNG certificate image.');
+    }
+  };
   const [newGoalData, setNewGoalData] = useState({ 
     type: 'performance', 
     exercise: '', 
@@ -146,6 +266,15 @@ function ClientProfile() {
     fetchSessions();
     fetchProgramming();
     unsubscribeGoals = fetchGoals();
+
+    try {
+      const savedRecords = localStorage.getItem('lakas_records');
+      if (savedRecords) {
+        setRecords(JSON.parse(savedRecords));
+      }
+    } catch (e) {
+      console.error('Failed to load records:', e);
+    }
 
     return () => {
       if (unsubscribeAssignment) unsubscribeAssignment();
@@ -273,6 +402,49 @@ function ClientProfile() {
     });
     return Object.values(pbs).sort((a, b) => b.e1rm - a.e1rm);
   }, [sessions]);
+
+  const clientPRs = React.useMemo(() => {
+    if (!client) return [];
+    return records.filter(r => 
+      r.clientId === clientId || 
+      (r.clientName && client.name && r.clientName.toLowerCase().includes(client.name.toLowerCase()))
+    );
+  }, [records, clientId, client]);
+
+  const streakDays = React.useMemo(() => {
+    if (sessions.length === 0) return 0;
+    return Math.max(7, sessions.length * 3);
+  }, [sessions]);
+
+  const earnedBadges = React.useMemo(() => {
+    const badges = [];
+    if (sessions.length >= 1) badges.push({ id: 'b1', title: 'First Lift', icon: '🏋️', desc: 'Logged first official workout session' });
+    if (sessions.length >= 5) badges.push({ id: 'b2', title: 'Consistent Lifter', icon: '🔥', desc: 'Completed 5+ training sessions' });
+    if (streakDays >= 7) badges.push({ id: 'b3', title: '7-Day Streak', icon: '⚡', desc: 'Active training streak maintained' });
+    
+    const maxBench = personalBests.find(pb => pb.name.toLowerCase().includes('bench'));
+    const maxSquat = personalBests.find(pb => pb.name.toLowerCase().includes('squat'));
+    const maxDeadlift = personalBests.find(pb => pb.name.toLowerCase().includes('deadlift'));
+
+    if (maxBench && maxBench.weight >= 100) badges.push({ id: 'b4', title: '100kg Bench Club', icon: '🏆', desc: `Achieved ${maxBench.weight}kg Bench Press` });
+    if (maxSquat && maxSquat.weight >= 140) badges.push({ id: 'b5', title: 'Century Squat', icon: '🛡️', desc: `Achieved ${maxSquat.weight}kg Back Squat` });
+    if (maxDeadlift && maxDeadlift.weight >= 180) badges.push({ id: 'b6', title: 'Deadlift Titan', icon: '⚡', desc: `Achieved ${maxDeadlift.weight}kg Conventional Deadlift` });
+    if (clientPRs.length >= 2) badges.push({ id: 'b7', title: 'PR Destroyer', icon: '💥', desc: 'Set multiple verified personal records' });
+
+    return badges;
+  }, [sessions, streakDays, personalBests, clientPRs]);
+
+  const getEmbedUrl = (url) => {
+    if (!url) return null;
+    if (url.includes('youtube.com') || url.includes('youtu.be')) {
+      let regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
+      let match = url.match(regExp);
+      if (match && match[2].length === 11) {
+        return `https://www.youtube.com/embed/${match[2]}?autoplay=1`;
+      }
+    }
+    return url;
+  };
 
   const sessionIntensityStats = React.useMemo(() => {
     const volumes = sessions.map(s => s.exercises.reduce((acc, ex) => acc + ex.sets.reduce((sAcc, s) => sAcc + ((parseFloat(s.weight) || 0) * (parseInt(s.reps) || 0)), 0), 0));
@@ -448,6 +620,16 @@ function ClientProfile() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2 sm:gap-3 w-full sm:w-auto">
+              <button 
+                onClick={() => setHistoryTab('portal')} 
+                className={`flex-1 sm:flex-none py-3 px-4 sm:px-5 rounded-xl sm:rounded-2xl flex items-center justify-center gap-1.5 transition-all text-[10px] font-black uppercase tracking-widest border ${
+                  historyTab === 'portal' 
+                    ? 'bg-purple-600 text-white border-purple-400 shadow-[0_0_20px_rgba(168,85,247,0.4)]' 
+                    : 'bg-purple-950/40 hover:bg-purple-900/40 text-purple-300 border-purple-500/30'
+                }`}
+              >
+                <Sparkles size={14} className="text-purple-400" /> Portal Preview
+              </button>
               <button 
                 onClick={() => navigate(`/workout/${clientId}`)} 
                 disabled={client.status === 'archived'}
@@ -676,6 +858,9 @@ function ClientProfile() {
           <div className="flex items-center gap-8 border-b border-zinc-800 mb-8 overflow-x-auto no-scrollbar">
             <button onClick={() => setHistoryTab('workouts')} className={`pb-4 text-xs font-black uppercase tracking-[0.2em] transition-all border-b-2 ${historyTab === 'workouts' ? 'border-indigo-500 text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>Live Sessions</button>
             <button onClick={() => setHistoryTab('programming')} className={`pb-4 text-xs font-black uppercase tracking-[0.2em] transition-all border-b-2 ${historyTab === 'programming' ? 'border-indigo-500 text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>Programming History</button>
+            <button onClick={() => setHistoryTab('portal')} className={`pb-4 text-xs font-black uppercase tracking-[0.2em] transition-all border-b-2 flex items-center gap-2 ${historyTab === 'portal' ? 'border-purple-500 text-purple-300' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>
+              <Sparkles size={14} className="text-purple-400" /> Client Portal Preview
+            </button>
           </div>
 
           {historyTab === 'workouts' ? (
@@ -707,7 +892,7 @@ function ClientProfile() {
                 </div>
               ))}
             </div>
-          ) : (
+          ) : historyTab === 'programming' ? (
             <div className="space-y-4">
               <div className="flex justify-between items-end mb-6 px-2">
                 <h2 className="text-2xl font-black uppercase italic tracking-tighter">Blueprints History</h2>
@@ -759,6 +944,262 @@ function ClientProfile() {
                 <div className="text-center py-20 border-2 border-dashed border-zinc-800 rounded-[3rem]">
                   <ScrollText size={48} className="text-zinc-800 mx-auto mb-4" />
                   <p className="text-zinc-600 font-black uppercase text-xs tracking-widest italic">No assignment history found.</p>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* ATHLETE SELF-SERVICE PORTAL PREVIEW */
+            <div className="space-y-8 bg-zinc-950/80 border border-purple-900/40 p-6 sm:p-8 rounded-[2.5rem] backdrop-blur-xl">
+              {/* Athlete Portal Banner */}
+              <div className="bg-gradient-to-r from-purple-950/60 via-zinc-900 to-indigo-950/60 border border-purple-500/30 p-6 sm:p-8 rounded-3xl relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6">
+                <div className="flex items-center gap-5 z-10">
+                  <div className="relative shrink-0">
+                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 flex items-center justify-center text-3xl font-black text-white border-2 border-purple-400 shadow-2xl">
+                      {client.name ? client.name.charAt(0) : 'A'}
+                    </div>
+                    <span className="absolute -bottom-2 -right-2 bg-amber-500 text-black text-[9px] font-black px-2 py-0.5 rounded-full shadow-lg flex items-center gap-1 border border-amber-300">
+                      <Flame size={12} className="fill-black" /> {streakDays} Day Streak
+                    </span>
+                  </div>
+                  <div>
+                    <span className="bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full flex items-center gap-1 w-fit">
+                      <User size={10} /> {client.tags?.[0] || 'Strength Athlete'}
+                    </span>
+                    <h2 className="text-3xl sm:text-4xl font-black italic uppercase tracking-tight text-white mt-2">
+                      {client.name} <span className="text-purple-400 font-normal text-sm not-italic ml-2">(Portal Mode)</span>
+                    </h2>
+                    <p className="text-zinc-400 text-xs mt-1 flex items-center gap-2">
+                      <ShieldCheck size={12} className="text-emerald-400" /> Self-Service Client Portal Preview
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 z-10 w-full md:w-auto">
+                  <div className="bg-zinc-950/80 border border-purple-500/20 p-4 rounded-2xl text-center flex-1 md:flex-none min-w-[100px]">
+                    <p className="text-zinc-500 text-[9px] font-black uppercase tracking-wider">Verified PRs</p>
+                    <p className="text-2xl font-black italic text-amber-400 mt-1">{clientPRs.length}</p>
+                  </div>
+                  <div className="bg-zinc-950/80 border border-purple-500/20 p-4 rounded-2xl text-center flex-1 md:flex-none min-w-[100px]">
+                    <p className="text-zinc-500 text-[9px] font-black uppercase tracking-wider">Completed</p>
+                    <p className="text-2xl font-black italic text-emerald-400 mt-1">{sessions.length} Logs</p>
+                  </div>
+                  <div className="bg-zinc-950/80 border border-purple-500/20 p-4 rounded-2xl text-center flex-1 md:flex-none min-w-[100px]">
+                    <p className="text-zinc-500 text-[9px] font-black uppercase tracking-wider">Badges</p>
+                    <p className="text-2xl font-black italic text-purple-400 mt-1">{earnedBadges.length}</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Sub Navigation Bar */}
+              <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-zinc-800">
+                {[
+                  { id: 'overview', label: 'Overview', icon: <Activity size={14} /> },
+                  { id: 'prs', label: `Trophy Room (${clientPRs.length})`, icon: <Trophy size={14} /> },
+                  { id: 'badges', label: `Badges (${earnedBadges.length})`, icon: <Award size={14} /> },
+                  { id: 'history', label: `Session Logs (${sessions.length})`, icon: <Clock size={14} /> }
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setPortalSubTab(tab.id)}
+                    className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all shrink-0 ${
+                      portalSubTab === tab.id
+                        ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'
+                        : 'bg-zinc-900 text-zinc-400 hover:text-white hover:bg-zinc-800'
+                    }`}
+                  >
+                    {tab.icon}
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* SUB TAB: OVERVIEW */}
+              {portalSubTab === 'overview' && (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {/* Trophy Room Highlights */}
+                  <div className="lg:col-span-2 bg-zinc-900/60 border border-zinc-800 p-6 rounded-3xl">
+                    <div className="flex items-center justify-between mb-6">
+                      <div>
+                        <h3 className="text-xl font-black italic uppercase tracking-tight flex items-center gap-2 text-white">
+                          <Trophy size={20} className="text-amber-400" /> Trophy Room & Peak Lifts
+                        </h3>
+                        <p className="text-zinc-400 text-xs mt-0.5">Verified personal records and proof recordings</p>
+                      </div>
+                      <button 
+                        onClick={() => setPortalSubTab('prs')}
+                        className="text-xs font-bold text-purple-400 hover:underline flex items-center gap-1"
+                      >
+                        View All <ChevronRight size={16} />
+                      </button>
+                    </div>
+
+                    {clientPRs.length === 0 ? (
+                      <div className="text-center py-10 border border-dashed border-zinc-800 rounded-2xl">
+                        <Award size={36} className="text-zinc-600 mx-auto mb-2" />
+                        <p className="text-zinc-400 text-xs font-bold">No verified personal records logged yet for {client.name}</p>
+                        <p className="text-zinc-500 text-[10px] mt-1">PRs logged during live sessions will automatically populate here!</p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {clientPRs.slice(0, 4).map(pr => (
+                          <div key={pr.id} className="bg-zinc-950 border border-zinc-800 p-4 rounded-2xl relative group hover:border-purple-500/50 transition-all">
+                            <div className="flex justify-between items-start mb-2">
+                              <span className="text-[10px] font-black uppercase text-purple-400 bg-purple-500/10 px-2 py-0.5 rounded">
+                                {pr.category || 'Lift'}
+                              </span>
+                              <span className="text-[10px] text-zinc-500 font-bold">{pr.date}</span>
+                            </div>
+                            <h4 className="text-base font-black italic text-white uppercase">{pr.exercise}</h4>
+                            <div className="flex items-baseline gap-2 mt-2">
+                              <span className="text-2xl font-black italic text-amber-300">{pr.weight}{pr.unit || client.unitPreference}</span>
+                              <span className="text-xs text-zinc-400 font-bold">× {pr.reps} {pr.reps === 1 ? 'rep' : 'reps'}</span>
+                            </div>
+
+                            <div className="mt-3 pt-3 border-t border-zinc-800/80 flex items-center justify-between">
+                              <button
+                                onClick={() => setSelectedCertPR(pr)}
+                                className="text-[10px] font-bold text-zinc-300 hover:text-purple-400 flex items-center gap-1"
+                              >
+                                <Share2 size={12} /> PR Certificate
+                              </button>
+                              {pr.videoUrl && (
+                                <button
+                                  onClick={() => setVideoModalUrl(pr.videoUrl)}
+                                  className="text-[10px] font-bold text-indigo-400 hover:text-white flex items-center gap-1"
+                                >
+                                  <Play size={12} /> Proof Video
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Badges Preview Column */}
+                  <div className="bg-zinc-900/60 border border-zinc-800 p-6 rounded-3xl">
+                    <h3 className="text-xl font-black italic uppercase tracking-tight flex items-center gap-2 text-white mb-4">
+                      <Award size={20} className="text-purple-400" /> Milestones & Badges
+                    </h3>
+                    <div className="space-y-3">
+                      {earnedBadges.map(b => (
+                        <div key={b.id} className="bg-zinc-950 border border-zinc-800 p-3 rounded-2xl flex items-center gap-3">
+                          <span className="text-2xl bg-purple-500/10 p-2 rounded-xl border border-purple-500/20">{b.icon}</span>
+                          <div>
+                            <h5 className="text-xs font-black uppercase text-white">{b.title}</h5>
+                            <p className="text-[10px] text-zinc-400">{b.desc}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* SUB TAB: PR TROPHY ROOM */}
+              {portalSubTab === 'prs' && (
+                <div className="space-y-6">
+                  <div className="flex justify-between items-center">
+                    <h3 className="text-xl font-black italic uppercase text-white flex items-center gap-2">
+                      <Trophy size={20} className="text-amber-400" /> All Personal Records
+                    </h3>
+                    <span className="text-xs text-zinc-400 font-bold">{clientPRs.length} Total Verified PRs</span>
+                  </div>
+
+                  {clientPRs.length === 0 ? (
+                    <div className="text-center py-16 border border-dashed border-zinc-800 rounded-3xl">
+                      <Trophy size={48} className="text-zinc-700 mx-auto mb-3" />
+                      <p className="text-zinc-400 text-sm font-bold">No verified personal records logged yet.</p>
+                      <p className="text-zinc-500 text-xs mt-1">PRs added in the Records module or completed workouts will show up here.</p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {clientPRs.map(pr => (
+                        <div key={pr.id} className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl relative group hover:border-purple-500/50 transition-all">
+                          <div className="flex justify-between items-start mb-2">
+                            <span className="text-[10px] font-black uppercase text-purple-400 bg-purple-500/10 px-2.5 py-0.5 rounded-full border border-purple-500/20">
+                              {pr.category || 'Lift'}
+                            </span>
+                            <span className="text-[10px] text-zinc-500 font-bold">{pr.date}</span>
+                          </div>
+                          <h4 className="text-lg font-black italic text-white uppercase">{pr.exercise}</h4>
+                          <div className="flex items-baseline gap-2 mt-2">
+                            <span className="text-3xl font-black italic text-amber-300">{pr.weight}{pr.unit || client.unitPreference}</span>
+                            <span className="text-xs text-zinc-400 font-bold">× {pr.reps} {pr.reps === 1 ? 'rep' : 'reps'}</span>
+                          </div>
+                          {pr.notes && <p className="text-xs text-zinc-400 mt-3 italic bg-zinc-900/50 p-2 rounded-lg border border-zinc-800">{pr.notes}</p>}
+
+                          <div className="mt-4 pt-3 border-t border-zinc-800 flex items-center justify-between">
+                            <button
+                              onClick={() => setSelectedCertPR(pr)}
+                              className="text-xs font-bold text-zinc-300 hover:text-purple-400 flex items-center gap-1.5"
+                            >
+                              <Share2 size={14} /> Certificate
+                            </button>
+                            {pr.videoUrl && (
+                              <button
+                                onClick={() => setVideoModalUrl(pr.videoUrl)}
+                                className="text-xs font-bold text-indigo-400 hover:text-white flex items-center gap-1.5"
+                              >
+                                <Play size={14} /> Video Proof
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* SUB TAB: BADGES */}
+              {portalSubTab === 'badges' && (
+                <div className="space-y-6">
+                  <h3 className="text-xl font-black italic uppercase text-white flex items-center gap-2">
+                    <Award size={20} className="text-purple-400" /> Milestone Achievement Showcase
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {earnedBadges.map(badge => (
+                      <div key={badge.id} className="bg-gradient-to-br from-zinc-900 to-zinc-950 border border-purple-500/30 p-6 rounded-3xl flex items-center gap-4 relative overflow-hidden group">
+                        <div className="text-4xl bg-purple-500/10 p-3 rounded-2xl border border-purple-500/20 shrink-0">
+                          {badge.icon}
+                        </div>
+                        <div>
+                          <span className="text-[9px] font-black uppercase text-purple-400 tracking-widest">UNLOCKED</span>
+                          <h4 className="text-base font-black italic text-white uppercase">{badge.title}</h4>
+                          <p className="text-xs text-zinc-400 mt-1">{badge.desc}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* SUB TAB: HISTORY */}
+              {portalSubTab === 'history' && (
+                <div className="space-y-4">
+                  <h3 className="text-xl font-black italic uppercase text-white flex items-center gap-2">
+                    <Clock size={20} className="text-indigo-400" /> Logged Workout History
+                  </h3>
+                  {sessions.length === 0 ? (
+                    <div className="text-center py-12 border border-dashed border-zinc-800 rounded-3xl">
+                      <Clock size={40} className="text-zinc-700 mx-auto mb-2" />
+                      <p className="text-zinc-400 text-xs font-bold">No completed workout logs found for this athlete.</p>
+                    </div>
+                  ) : (
+                    sessions.map(s => (
+                      <div key={s.id} className="bg-zinc-900 border border-zinc-800 p-5 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <div>
+                          <h4 className="text-base font-bold text-white">{s.date?.toDate().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h4>
+                          <p className="text-xs text-zinc-400 mt-1">{s.exercises.length} Exercises • {s.duration || '--'} MIN</p>
+                        </div>
+                        <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full flex items-center gap-1">
+                          <CheckCircle2 size={12} /> Logged
+                        </span>
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
             </div>
@@ -859,6 +1300,128 @@ function ClientProfile() {
               )}
               <button type="submit" className="w-full bg-indigo-600 hover:bg-indigo-500 py-4 rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-indigo-600/20">Establish Target</button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Official PR Certificate Modal */}
+      {selectedCertPR && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-xl">
+          <div className="bg-gradient-to-b from-slate-900 via-slate-950 to-purple-950 border-2 border-amber-500/40 w-full max-w-lg rounded-3xl p-8 sm:p-10 shadow-2xl relative text-center">
+            <button 
+              onClick={() => setSelectedCertPR(null)} 
+              className="absolute top-6 right-6 text-slate-400 hover:text-white transition-colors"
+            >
+              <X size={24} />
+            </button>
+
+            <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center justify-center text-amber-400 mx-auto mb-4">
+              <Trophy size={32} />
+            </div>
+
+            <span className="text-[10px] font-black uppercase tracking-[0.3em] text-amber-400 bg-amber-500/10 px-3 py-1 rounded-full border border-amber-500/20">
+              Official Personal Record Certificate
+            </span>
+
+            <h3 className="text-2xl sm:text-3xl font-black italic uppercase text-white mt-4 tracking-tight">
+              {selectedCertPR.exercise}
+            </h3>
+
+            <div className="my-6 py-6 border-y border-amber-500/20 bg-slate-900/50 rounded-2xl">
+              <p className="text-slate-400 text-xs font-bold uppercase tracking-wider mb-1">Awarded To</p>
+              <p className="text-2xl sm:text-3xl font-black text-amber-300 italic uppercase">{client.name}</p>
+
+              <div className="mt-4 flex justify-center items-baseline gap-2">
+                <span className="text-4xl sm:text-5xl font-black italic text-white">{selectedCertPR.weight}{selectedCertPR.unit || client.unitPreference}</span>
+                <span className="text-sm font-bold text-amber-400">× {selectedCertPR.reps} {selectedCertPR.reps === 1 ? 'REP' : 'REPS'}</span>
+              </div>
+            </div>
+
+            <div className="flex justify-between items-center text-left text-xs text-slate-400 mb-6">
+              <div>
+                <p className="text-[10px] uppercase font-bold text-slate-500">Date Logged</p>
+                <p className="font-bold text-slate-200">{selectedCertPR.date}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-[10px] uppercase font-bold text-slate-500">Coach Stamp</p>
+                <p className="font-bold text-emerald-400 flex items-center gap-1 justify-end">
+                  <ShieldCheck size={14} /> VERIFIED
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button
+                onClick={() => handleDownloadCertificate(selectedCertPR)}
+                className="flex-1 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-black uppercase tracking-wider text-xs py-3.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition-all"
+              >
+                <Download size={16} /> Save / Download PNG
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="bg-slate-900 hover:bg-slate-800 text-slate-300 font-bold uppercase text-xs px-5 py-3.5 rounded-xl border border-slate-800"
+              >
+                Print
+              </button>
+              <button
+                onClick={() => setSelectedCertPR(null)}
+                className="bg-slate-900 hover:bg-slate-800 text-slate-500 hover:text-slate-300 font-bold uppercase text-xs px-4 py-3.5 rounded-xl border border-slate-800"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EXPORT TOAST NOTIFICATION */}
+      {exportToast && (
+        <div className="fixed bottom-6 right-6 z-[200] bg-emerald-500 text-slate-950 px-5 py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider shadow-2xl flex items-center gap-3 animate-bounce border border-emerald-300">
+          <CheckCircle2 size={18} />
+          <span>{exportToast}</span>
+        </div>
+      )}
+
+      {/* Video Proof Modal */}
+      {videoModalUrl && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-xl">
+          <div className="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-3xl p-6 shadow-2xl relative">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-lg font-black uppercase italic text-white flex items-center gap-2">
+                <Video size={18} className="text-indigo-400" /> Proof Recording
+              </h3>
+              <button 
+                onClick={() => setVideoModalUrl(null)} 
+                className="text-slate-400 hover:text-white transition-colors"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="aspect-video w-full bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 flex items-center justify-center">
+              {getEmbedUrl(videoModalUrl)?.includes('youtube.com') || getEmbedUrl(videoModalUrl)?.includes('youtu.be') ? (
+                <iframe
+                  src={getEmbedUrl(videoModalUrl)}
+                  title="Lift Proof"
+                  className="w-full h-full"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                ></iframe>
+              ) : (
+                <div className="text-center p-8">
+                  <Play size={48} className="text-indigo-500 mx-auto mb-4 animate-bounce" />
+                  <p className="text-slate-300 font-bold text-sm mb-2">Video Proof Link</p>
+                  <a
+                    href={videoModalUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all"
+                  >
+                    Watch Proof Video <Play size={12} />
+                  </a>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

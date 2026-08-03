@@ -53,7 +53,10 @@ const Sidebar = ({ teamStats }) => {
     { icon: <Users size={18} />, label: 'Athletes', path: '/clients' },
     { icon: <ScrollText size={18} />, label: 'Programs', path: '/programs' },
     { icon: <Calendar size={18} />, label: 'Schedule', path: '/schedule' },
+    { icon: <Target size={18} />, label: 'Goals', path: '/goals' },
     { icon: <Trophy size={18} />, label: 'Records', path: '/records' },
+    { icon: <UserCheck size={18} />, label: 'Portal', path: '/portal' },
+    { icon: <BarChart3 size={18} />, label: 'Analytics', path: '/analytics' },
   ];
 
   const handleNavClick = (path) => {
@@ -244,15 +247,15 @@ const Sidebar = ({ teamStats }) => {
       </aside>
 
       {/* Mobile Bottom Navigation Bar (Screens < lg) */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 z-40 flex justify-around items-center py-2 px-1">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 z-40 flex items-center justify-start gap-1 py-1.5 px-2 overflow-x-auto [ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {bottomNavItems.map((item) => {
           const isActive = location.pathname === item.path;
           return (
             <button
               key={item.path}
               onClick={() => navigate(item.path)}
-              className={`flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-all ${
-                isActive ? 'text-indigo-400 font-bold' : 'text-slate-500 hover:text-slate-300'
+              className={`flex flex-col items-center justify-center gap-1 py-1.5 px-3 rounded-xl transition-all shrink-0 min-w-[62px] ${
+                isActive ? 'text-indigo-400 font-bold bg-indigo-500/10 border border-indigo-500/20' : 'text-slate-500 hover:text-slate-300'
               }`}
             >
               <div className={`${isActive ? 'scale-110 text-indigo-400' : ''} transition-transform`}>

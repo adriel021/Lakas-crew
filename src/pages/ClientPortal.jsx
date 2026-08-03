@@ -1,6 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
 import Navbar from '../components/layout/Navbar';
+import { useAuth } from '../context/AuthContext';
+import { db } from '../firebase/config';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { 
   Trophy, 
   Award, 
@@ -19,81 +23,83 @@ import {
   Star,
   Activity,
   Play,
-  X
+  X,
+  Trash2,
+  ShieldCheck,
+  Plus
 } from 'lucide-react';
 
-// Sample Client Profiles
-const CLIENT_PROFILES = [
-  {
-    id: 'client-1',
-    name: 'Marcus Vance',
-    category: 'Powerlifting (83kg)',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200',
-    joinedDate: 'Jan 2025',
-    streak: 14,
-    unit: 'kg'
-  },
-  {
-    id: 'client-2',
-    name: 'Sarah Jenkins',
-    category: 'Olympic Weightlifting (64kg)',
-    avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&q=80&w=200',
-    joinedDate: 'Mar 2025',
-    streak: 21,
-    unit: 'kg'
-  },
-  {
-    id: 'client-3',
-    name: 'Elena Rostova',
-    category: 'Powerlifting (63kg)',
-    avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=200',
-    joinedDate: 'Feb 2025',
-    streak: 9,
-    unit: 'kg'
-  },
-  {
-    id: 'client-4',
-    name: 'David Chen',
-    category: 'Strength & Conditioning',
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=200',
-    joinedDate: 'Apr 2025',
-    streak: 7,
-    unit: 'kg'
-  }
-];
-
-// Sample Workout History
-const WORKOUT_HISTORY = {
-  'client-1': [
-    { id: 'w1', title: 'Heavy Lower Body & Deadlift Lockouts', date: '2026-07-28', duration: '68 min', volume: '18,450 kg', exercises: 5, status: 'Completed' },
-    { id: 'w2', title: 'Bench Press Volume & Triceps', date: '2026-07-25', duration: '55 min', volume: '14,200 kg', exercises: 6, status: 'Completed' },
-    { id: 'w3', title: 'Squat Intensity Block (RPE 9)', date: '2026-07-22', duration: '72 min', volume: '19,800 kg', exercises: 4, status: 'Completed' }
-  ],
-  'client-2': [
-    { id: 'w4', title: 'Snatch Technique & Overhead Stability', date: '2026-07-26', duration: '60 min', volume: '8,900 kg', exercises: 6, status: 'Completed' },
-    { id: 'w5', title: 'Clean & Jerk Heavy Singles', date: '2026-07-20', duration: '75 min', volume: '11,200 kg', exercises: 5, status: 'Completed' }
-  ],
-  'client-3': [
-    { id: 'w6', title: 'Bench Press Peak & Pause Reps', date: '2026-07-25', duration: '50 min', volume: '9,800 kg', exercises: 5, status: 'Completed' }
-  ],
-  'client-4': [
-    { id: 'w7', title: 'Overhead Strict Press & Accessories', date: '2026-07-18', duration: '45 min', volume: '10,500 kg', exercises: 6, status: 'Completed' }
-  ]
-};
-
-// Sample Schedule
-const UPCOMING_SCHEDULE = [
-  { day: 'Tomorrow', title: 'Comp Bench Press & Upper Power', time: '08:00 AM', status: 'Scheduled' },
-  { day: 'Friday', title: 'Heavy Squats & Leg Hypertrophy', time: '07:30 AM', status: 'Scheduled' },
-  { day: 'Sunday', title: 'Deadlift Technique & Delts', time: '09:00 AM', status: 'Scheduled' }
-];
+// Client Profiles, Workout History and Schedule populated dynamically from Firestore
+const CLIENT_PROFILES = [];
+const WORKOUT_HISTORY = {};
+const UPCOMING_SCHEDULE = [];
 
 export default function ClientPortal() {
-  const [selectedClientId, setSelectedClientId] = useState('client-1');
+  const { currentUser } = useAuth();
+  const navigate = useNavigate();
+  const [firestoreClients, setFirestoreClients] = useState([]);
+  const [selectedClientId, setSelectedClientId] = useState('');
   const [records, setRecords] = useState([]);
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'prs' | 'history' | 'schedule'
   const [selectedCertPR, setSelectedCertPR] = useState(null);
   const [videoModalUrl, setVideoModalUrl] = useState(null);
+  const [exportToast, setExportToast] = useState(null);
+
+  // Firestore Live Listener for Athletes created by coach
+  useEffect(() => {
+    if (!currentUser) return;
+    const q = query(
+      collection(db, 'clients'),
+      where('coachId', '==', currentUser.uid)
+    );
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const list = snapshot.docs.map(d => {
+        const data = d.data();
+        return {
+          id: d.id,
+          name: data.name || 'Unnamed Athlete',
+          category: data.tags?.[0] || 'Strength & Conditioning',
+          avatar: data.avatar || `https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200`,
+          joinedDate: 'Active',
+          streak: 1,
+          unit: data.unitPreference || 'kg'
+        };
+      });
+      setFirestoreClients(list);
+      
+      // Auto select first real athlete if current selection is empty or invalid
+      if (list.length > 0) {
+        setSelectedClientId(prev => {
+          if (!prev || !list.some(item => item.id === prev)) {
+            return list[0].id;
+          }
+          return prev;
+        });
+      } else {
+        setSelectedClientId('');
+      }
+    }, (err) => {
+      console.warn('Firestore clients error in ClientPortal:', err);
+    });
+    return () => unsubscribe();
+  }, [currentUser]);
+
+  // Clients connected directly to live Firestore
+  const allClients = useMemo(() => {
+    return firestoreClients;
+  }, [firestoreClients]);
+
+  // Handle Clean Database / Reset Local Storage
+  const handleCleanDatabase = () => {
+    try {
+      localStorage.removeItem('lakas_records');
+      setRecords([]);
+      setExportToast('PR Database cleaned!');
+      setTimeout(() => setExportToast(null), 4000);
+    } catch (e) {
+      console.error('Failed to clean local storage:', e);
+    }
+  };
 
   // Load records from LocalStorage
   useEffect(() => {
@@ -107,11 +113,124 @@ export default function ClientPortal() {
     }
   }, []);
 
-  const activeClient = CLIENT_PROFILES.find(c => c.id === selectedClientId) || CLIENT_PROFILES[0];
+  const activeClient = allClients.find(c => c.id === selectedClientId) || allClients[0] || null;
+
+  const handleDownloadCertificate = (cert) => {
+    if (!cert) return;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1200;
+      canvas.height = 800;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        alert('Canvas not supported');
+        return;
+      }
+
+      // Background Linear Gradient
+      const bgGrad = ctx.createLinearGradient(0, 0, 1200, 800);
+      bgGrad.addColorStop(0, '#020617'); // slate-950
+      bgGrad.addColorStop(0.5, '#1e1b4b'); // indigo-950
+      bgGrad.addColorStop(1, '#020617');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, 1200, 800);
+
+      // Gold Outer Border
+      ctx.strokeStyle = '#f59e0b'; // amber-500
+      ctx.lineWidth = 12;
+      ctx.strokeRect(36, 36, 1128, 728);
+
+      // Inner Accent Border
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.3)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(52, 52, 1096, 696);
+
+      // Corner Blocks
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(36, 36, 24, 24);
+      ctx.fillRect(1140, 36, 24, 24);
+      ctx.fillRect(36, 740, 24, 24);
+      ctx.fillRect(1140, 740, 24, 24);
+
+      // Header Banner Text
+      ctx.fillStyle = '#fbbf24'; // amber-400
+      ctx.font = '900 20px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('★ OFFICIAL VERIFIED ATHLETE RECORD ★', 600, 120);
+
+      // Main Title
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'italic 900 48px sans-serif';
+      ctx.fillText('CERTIFICATE OF ACHIEVEMENT', 600, 185);
+
+      // Decorative Divider Line
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(350, 220);
+      ctx.lineTo(850, 220);
+      ctx.stroke();
+
+      // Awarded To Label
+      ctx.fillStyle = '#94a3b8'; // slate-400
+      ctx.font = '700 22px sans-serif';
+      ctx.fillText('THIS CERTIFIES THAT ATHLETE', 600, 275);
+
+      // Athlete Name
+      ctx.fillStyle = '#fef08a'; // yellow-200
+      ctx.font = 'italic 900 60px sans-serif';
+      const clientName = (cert.clientName || activeClient?.name || 'ATHLETE').toUpperCase();
+      ctx.fillText(clientName, 600, 355);
+
+      // Sub-label
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 22px sans-serif';
+      ctx.fillText('HAS OFFICIALLY ACHIEVED A PERSONAL RECORD IN', 600, 430);
+
+      // Exercise
+      ctx.fillStyle = '#38bdf8'; // sky-400
+      ctx.font = 'italic 900 52px sans-serif';
+      ctx.fillText((cert.exercise || 'LIFT').toUpperCase(), 600, 500);
+
+      // Weight & Reps
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'italic 900 76px sans-serif';
+      const weightText = `${cert.weight}${cert.unit || 'kg'} × ${cert.reps} ${cert.reps === 1 ? 'REP' : 'REPS'}`;
+      ctx.fillText(weightText, 600, 610);
+
+      // Footer
+      ctx.fillStyle = '#64748b'; // slate-500
+      ctx.font = '700 18px sans-serif';
+      const dateText = cert.date ? `LOGGED ON ${cert.date}` : `LOGGED ON ${new Date().toLocaleDateString()}`;
+      ctx.fillText(`${dateText} • LAKAS ATHLETIC CREW • VERIFIED COACH STAMP`, 600, 710);
+
+      // Trigger File Download
+      const dataUrl = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.download = `PR_Certificate_${clientName.replace(/\s+/g, '_')}_${(cert.exercise || 'PR').replace(/\s+/g, '_')}.png`;
+      a.href = dataUrl;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+
+      // Clipboard Summary
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(`🏆 PR CERTIFICATE: ${clientName} - ${cert.exercise}: ${cert.weight}${cert.unit || 'kg'} x ${cert.reps} reps! Verified by LAKAS Athletic System.`);
+      }
+
+      setExportToast('PR Certificate image downloaded & summary copied to clipboard!');
+      setTimeout(() => setExportToast(null), 4000);
+    } catch (err) {
+      console.error('Error generating PR certificate PNG:', err);
+      alert('Failed to generate PNG certificate image.');
+    }
+  };
   
   // Filter PR records for active client
-  const clientPRs = records.filter(r => r.clientId === selectedClientId || r.clientName.toLowerCase().includes(activeClient.name.toLowerCase()));
-  const clientWorkouts = WORKOUT_HISTORY[selectedClientId] || [];
+  const clientPRs = activeClient
+    ? records.filter(r => r.clientId === selectedClientId || (r.clientName && activeClient.name && r.clientName.toLowerCase().includes(activeClient.name.toLowerCase())))
+    : [];
+  const clientWorkouts = activeClient ? (WORKOUT_HISTORY[selectedClientId] || []) : [];
 
   // Parse embeddable video URL
   const getEmbedUrl = (url) => {
@@ -133,39 +252,64 @@ export default function ClientPortal() {
       <main className="flex-1 w-full min-w-0 ml-0 lg:ml-72 pt-20 lg:pt-0 pb-24 lg:pb-12">
         {/* Header Bar */}
         <div className="border-b border-slate-800/60 px-4 sm:px-6 md:px-12 py-6 sm:py-8 bg-slate-950/40 backdrop-blur-md">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6">
             <div>
               <div className="flex items-center gap-2 mb-2">
                 <span className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-black uppercase tracking-[0.25em] px-3 py-1 rounded-full flex items-center gap-1.5">
                   <User className="w-3 h-3" /> Athlete Self-Service Portal
                 </span>
+                {firestoreClients.length > 0 && (
+                  <span className="bg-purple-500/10 border border-purple-500/20 text-purple-400 text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3" /> {firestoreClients.length} Live Athletes
+                  </span>
+                )}
               </div>
               <h1 className="text-3xl sm:text-5xl font-black italic uppercase tracking-tighter leading-none">
                 Client <span className="text-slate-400">Hub</span>
               </h1>
             </div>
 
-            {/* Client Profile Switcher */}
-            <div className="bg-slate-900/90 border border-slate-800 p-2 rounded-2xl flex items-center gap-3">
-              <span className="text-[10px] text-slate-500 font-black uppercase tracking-wider px-2">Viewing As:</span>
-              <div className="flex items-center gap-2">
-                <img 
-                  src={activeClient.avatar} 
-                  alt={activeClient.name} 
-                  className="w-9 h-9 rounded-xl object-cover border border-purple-500/40"
-                />
-                <select
-                  value={selectedClientId}
-                  onChange={(e) => setSelectedClientId(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 text-xs font-black text-white px-3 py-1.5 rounded-xl focus:outline-none focus:border-purple-500 cursor-pointer"
-                >
-                  {CLIENT_PROFILES.map(c => (
-                    <option key={c.id} value={c.id} className="bg-slate-900 text-white">
-                      {c.name} ({c.category})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {/* Client Controls & Database Clean Actions */}
+            <div className="flex flex-wrap items-center gap-3">
+              {allClients.length > 0 && activeClient && (
+                <div className="bg-slate-900/90 border border-slate-800 p-2 rounded-2xl flex items-center gap-3">
+                  <span className="text-[10px] text-slate-500 font-black uppercase tracking-wider px-2">Viewing As:</span>
+                  <div className="flex items-center gap-2">
+                    <img 
+                      src={activeClient.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200'} 
+                      alt={activeClient.name} 
+                      className="w-9 h-9 rounded-xl object-cover border border-purple-500/40"
+                    />
+                    <select
+                      value={selectedClientId}
+                      onChange={(e) => setSelectedClientId(e.target.value)}
+                      className="bg-slate-950 border border-slate-800 text-xs font-black text-white px-3 py-1.5 rounded-xl focus:outline-none focus:border-purple-500 cursor-pointer"
+                    >
+                      {allClients.map(c => (
+                        <option key={c.id} value={c.id} className="bg-slate-900 text-white">
+                          {c.name} ({c.category})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Action Buttons */}
+              <button
+                onClick={() => navigate('/clients')}
+                className="bg-purple-600 hover:bg-purple-500 text-white font-black text-xs uppercase tracking-wider py-3 px-4 rounded-2xl shadow-lg shadow-purple-600/30 flex items-center gap-2 transition-all"
+              >
+                <User className="w-4 h-4" /> Manage Athletes
+              </button>
+
+              <button
+                onClick={handleCleanDatabase}
+                title="Clean PR records stored locally"
+                className="bg-slate-900 hover:bg-red-950/40 text-slate-400 hover:text-red-300 border border-slate-800 hover:border-red-500/40 font-bold text-xs uppercase py-3 px-3.5 rounded-2xl transition-all flex items-center gap-1.5"
+              >
+                <Trash2 className="w-4 h-4 text-red-400" /> Clean PRs
+              </button>
             </div>
           </div>
 
@@ -196,8 +340,30 @@ export default function ClientPortal() {
         {/* Main Content Area */}
         <div className="px-4 sm:px-6 md:px-12 py-8">
 
-          {/* OVERVIEW TAB */}
-          {activeTab === 'overview' && (
+          {!activeClient ? (
+            <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-8 sm:p-14 text-center max-w-2xl mx-auto space-y-6 my-12">
+              <div className="w-20 h-20 bg-purple-500/10 border border-purple-500/30 rounded-3xl flex items-center justify-center text-purple-400 mx-auto">
+                <User className="w-10 h-10" />
+              </div>
+              <div>
+                <h3 className="text-2xl sm:text-3xl font-black italic uppercase text-white">No Athletes Found</h3>
+                <p className="text-slate-400 text-xs sm:text-sm mt-2 leading-relaxed">
+                  When you create an athlete in the Athletes roster, they will automatically sync and appear here in the Client Portal!
+                </p>
+              </div>
+              <div className="flex justify-center pt-2">
+                <button
+                  onClick={() => navigate('/clients')}
+                  className="bg-purple-600 hover:bg-purple-500 text-white font-black text-xs uppercase px-6 py-3.5 rounded-xl shadow-lg shadow-purple-600/30 flex items-center justify-center gap-2 transition-all"
+                >
+                  <Plus className="w-4 h-4" /> Go To Athletes Roster
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* OVERVIEW TAB */}
+              {activeTab === 'overview' && (
             <div className="space-y-8">
               {/* Athlete Banner */}
               <div className="bg-gradient-to-r from-slate-900 via-purple-950/40 to-slate-900 border border-slate-800 p-6 sm:p-8 rounded-3xl relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6">
@@ -433,6 +599,8 @@ export default function ClientPortal() {
               </div>
             </div>
           )}
+            </>
+          )}
 
         </div>
       </main>
@@ -468,18 +636,29 @@ export default function ClientPortal() {
               <p className="text-[10px] text-slate-500 uppercase tracking-widest">Logged on {selectedCertPR.date} • LAKAS Crew</p>
             </div>
 
-            <div className="flex items-center justify-center gap-3">
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
               <button
-                onClick={() => {
-                  alert('PR Certificate exported to clipboard!');
-                  setSelectedCertPR(null);
-                }}
-                className="w-full bg-gradient-to-r from-amber-500 to-purple-600 text-black font-black text-xs uppercase tracking-wider py-3 rounded-xl shadow-lg flex items-center justify-center gap-2"
+                onClick={() => handleDownloadCertificate(selectedCertPR)}
+                className="w-full sm:flex-1 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-black text-xs uppercase tracking-wider py-3.5 px-4 rounded-xl shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 transition-all"
               >
-                <Download className="w-4 h-4" /> Export / Save Certificate
+                <Download className="w-4 h-4" /> Export / Save Certificate PNG
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-slate-300 font-bold text-xs uppercase py-3.5 px-5 rounded-xl border border-slate-800"
+              >
+                Print
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* EXPORT TOAST NOTIFICATION */}
+      {exportToast && (
+        <div className="fixed bottom-6 right-6 z-[200] bg-emerald-500 text-slate-950 px-5 py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider shadow-2xl flex items-center gap-3 animate-bounce border border-emerald-300">
+          <CheckCircle2 className="w-5 h-5" />
+          <span>{exportToast}</span>
         </div>
       )}
 
