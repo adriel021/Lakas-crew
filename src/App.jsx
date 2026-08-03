@@ -9,6 +9,7 @@ import Programs from './pages/Programs';
 import Schedule from './pages/Schedule';
 import Goals from './pages/Goals';
 import Analytics from './pages/Analytics';
+import ClientPortal from './pages/ClientPortal';
 import ProtectedRoute from './components/ProtectedRoute';
 
 function App() {
@@ -62,6 +63,16 @@ function App() {
         <Route path="/workout/:clientId" element={
           <ProtectedRoute>
             <ActiveWorkout />
+          </ProtectedRoute>
+        } />
+        <Route path="/portal" element={
+          <ProtectedRoute>
+            <ClientPortal />
+          </ProtectedRoute>
+        } />
+        <Route path="/client-portal" element={
+          <ProtectedRoute>
+            <ClientPortal />
           </ProtectedRoute>
         } />
       </Routes>

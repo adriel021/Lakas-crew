@@ -4,7 +4,7 @@ import { db } from '../firebase/config';
 import { doc, getDoc, collection, addDoc, serverTimestamp, updateDoc, query, where, getDocs, limit } from 'firebase/firestore';
 import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
-import { Plus, Target, CheckCircle2, Check, Trash2, ArrowUp, ArrowDown, Clock, Star } from 'lucide-react';
+import { Plus, Target, CheckCircle2, Check, Trash2, ArrowUp, ArrowDown, Clock, Star, Trophy, Sparkles } from 'lucide-react';
 
 function ActiveWorkout() {
   const { clientId } = useParams();
@@ -23,6 +23,66 @@ function ActiveWorkout() {
   const [startTime] = useState(Date.now());
   const [elapsedTime, setElapsedTime] = useState(0);
   const [activeWorkoutName, setActiveWorkoutName] = useState('');
+  const [prNotification, setPrNotification] = useState(null);
+
+  // Helper to check and auto-sync PR to lakas_records
+  const checkAndAutoSyncPR = (exerciseName, weight, reps) => {
+    if (!exerciseName.trim() || !weight || !reps) return;
+    const w = parseFloat(weight);
+    const r = parseInt(reps);
+    if (isNaN(w) || isNaN(r) || w <= 0 || r <= 0) return;
+
+    try {
+      const saved = localStorage.getItem('lakas_records');
+      const records = saved ? JSON.parse(saved) : [];
+      
+      const newE1RM = r === 1 ? w : w * (1 + r / 30);
+      const athleteName = client?.name || 'Athlete';
+
+      // Find existing PRs for this client & exercise
+      const existing = records.filter(rec => 
+        (rec.clientId === clientId || rec.clientName?.toLowerCase() === athleteName.toLowerCase()) &&
+        rec.exercise?.toLowerCase().trim() === exerciseName.toLowerCase().trim()
+      );
+
+      const previousMaxE1RM = existing.reduce((max, rec) => {
+        const e1rm = rec.reps === 1 ? rec.weight : rec.weight * (1 + rec.reps / 30);
+        return e1rm > max ? e1rm : max;
+      }, 0);
+
+      // If this set exceeds previous best or if first PR
+      if (existing.length === 0 || newE1RM > previousMaxE1RM || w > (existing[0]?.weight || 0)) {
+        const newPR = {
+          id: `rec-auto-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+          clientName: athleteName,
+          clientId: clientId || 'client-1',
+          exercise: exerciseName.trim(),
+          category: 'Strength',
+          weight: w,
+          unit: client?.unitPreference || 'kg',
+          reps: r,
+          date: new Date().toISOString().split('T')[0],
+          notes: `Auto-synced from Live Session (${activeWorkoutName || 'Active Workout'})`,
+          videoUrl: '',
+          isAllTimePR: true
+        };
+
+        const updated = [newPR, ...records];
+        localStorage.setItem('lakas_records', JSON.stringify(updated));
+
+        // Display PR notification toast
+        setPrNotification({
+          exercise: exerciseName.trim(),
+          weight: w,
+          reps: r,
+          unit: client?.unitPreference || 'kg'
+        });
+        setTimeout(() => setPrNotification(null), 5000);
+      }
+    } catch (e) {
+      console.error('Error auto-syncing PR:', e);
+    }
+  };
 
   // Session Duration Timer
   useEffect(() => {
@@ -234,6 +294,12 @@ function ActiveWorkout() {
     newExercises[exIndex].sets[setIndex].completed = true;
     setExercises(newExercises);
     
+    // Auto-detect and sync Personal Record
+    const exerciseName = newExercises[exIndex].name;
+    if (exerciseName) {
+      checkAndAutoSyncPR(exerciseName, set.weight, set.reps);
+    }
+
     // Auto-start rest timer (defaulting to 60s)
     startTimer(60);
   };
@@ -282,8 +348,21 @@ function ActiveWorkout() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white flex flex-col">
+    <div className="min-h-screen bg-zinc-950 text-white flex flex-col relative">
       <Navbar />
+
+      {/* PR Auto-Sync Banner Notification */}
+      {prNotification && (
+        <div className="fixed top-20 right-6 z-50 bg-gradient-to-r from-amber-500 via-purple-600 to-indigo-600 text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-amber-400/40 flex items-center gap-3 animate-bounce">
+          <Trophy className="w-6 h-6 text-amber-300 shrink-0" />
+          <div>
+            <p className="text-[10px] font-black uppercase tracking-widest text-amber-200">🏆 NEW PR AUTO-SYNCED!</p>
+            <p className="text-xs font-bold text-white">
+              {prNotification.exercise}: <span className="font-black text-amber-300">{prNotification.weight}{prNotification.unit}</span> × {prNotification.reps} reps
+            </p>
+          </div>
+        </div>
+      )}
       
       <main className="max-w-2xl mx-auto p-4 sm:p-6 md:p-8 w-full pb-20">
         <button 

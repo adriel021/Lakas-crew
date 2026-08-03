@@ -8,6 +8,7 @@ import {
   BarChart3, 
   LogOut,
   Users,
+  UserCheck,
   Menu,
   X
 } from 'lucide-react';
@@ -43,6 +44,7 @@ const Sidebar = ({ teamStats }) => {
     { icon: <Calendar size={20} />, label: 'Schedule', path: '/schedule' },
     { icon: <Target size={20} />, label: 'Goals', path: '/goals' },
     { icon: <Trophy size={20} />, label: 'Records', path: '/records' },
+    { icon: <UserCheck size={20} />, label: 'Client Portal', path: '/portal' },
     { icon: <BarChart3 size={20} />, label: 'Analytics', path: '/analytics' },
   ];
 
