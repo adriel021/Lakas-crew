@@ -99,7 +99,7 @@ const INITIAL_RECORDS = [
   },
   {
     id: 'rec-6',
-    clientName: 'Coach Alex (Self)',
+    clientName: 'Coach (Self)',
     clientId: 'coach',
     exercise: 'Bench Press',
     category: 'Powerlifting',
@@ -154,7 +154,7 @@ const performanceData = [
 const categoriesList = ['All Disciplines', 'Powerlifting', 'Olympic Weightlifting', 'Strength', 'Bodybuilding', 'CrossFit'];
 const clientOptions = [
   { id: 'all', name: 'All Clients' },
-  { id: 'coach', name: 'Coach Alex (Self)' },
+  { id: 'coach', name: 'Coach (Self)' },
   { id: 'client-1', name: 'Marcus Vance' },
   { id: 'client-2', name: 'Sarah Jenkins' },
   { id: 'client-3', name: 'Elena Rostova' },

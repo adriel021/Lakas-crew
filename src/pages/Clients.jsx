@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../firebase/config';
-import { collection, addDoc, serverTimestamp, query, where, onSnapshot, orderBy, doc, updateDoc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, query, where, onSnapshot, orderBy, doc, updateDoc, deleteDoc, getDocs } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
 import { 
@@ -14,6 +14,7 @@ import {
   ArrowRight,
   Archive,
   ArchiveRestore,
+  Trash2,
   Clock
 } from 'lucide-react';
 
@@ -36,6 +37,90 @@ function Clients() {
     height: '', unitPreference: 'kg', dob: '', gender: '', occupation: '', 
     tags: [], customTags: [], injuries: ''
   });
+  const [formError, setFormError] = useState('');
+  const [athleteToDelete, setAthleteToDelete] = useState(null);
+  const [isDeletingAthlete, setIsDeletingAthlete] = useState(false);
+
+  // Calculate minimum birth date (100 years ago) and maximum birth date (10 years ago)
+  const maxBirthDate = useMemo(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - 10);
+    return d.toISOString().split('T')[0];
+  }, []);
+
+  const minBirthDate = '1920-01-01';
+
+  const validateStep1 = () => {
+    setFormError('');
+    if (!formData.name.trim()) {
+      setFormError('⚠️ Required Field Missing: Please enter the athlete full name to proceed.');
+      return false;
+    }
+    if (formData.email && formData.email.trim() !== '') {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(formData.email.trim())) {
+        setFormError('⚠️ Invalid Email: Please enter a valid email address containing @ (e.g. athlete@lakas.com).');
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const validateStep2 = () => {
+    setFormError('');
+    if (!formData.dob) {
+      setFormError('⚠️ Required Field Missing: Date of Birth / Age is strictly required.');
+      return false;
+    }
+    const birthDate = new Date(formData.dob);
+    const today = new Date();
+    let age = today.getFullYear() - birthDate.getFullYear();
+    const monthDiff = today.getMonth() - birthDate.getMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+      age--;
+    }
+    if (age < 10) {
+      setFormError('⚠️ Minimum Age Limit: Athlete must be at least 10 years old. Recent years or future birth dates are not allowed.');
+      return false;
+    }
+    if (age > 100) {
+      setFormError('⚠️ Invalid Date of Birth: Please enter a realistic birth date.');
+      return false;
+    }
+
+    if (!formData.gender) {
+      setFormError('⚠️ Required Field Missing: Please select Gender (Male or Female).');
+      return false;
+    }
+
+    if (!formData.height || parseFloat(formData.height) <= 0 || isNaN(parseFloat(formData.height))) {
+      setFormError('⚠️ Required Field Missing: Height in cm is strictly required (must be greater than 0).');
+      return false;
+    }
+
+    if (!formData.initialWeight || parseFloat(formData.initialWeight) <= 0 || isNaN(parseFloat(formData.initialWeight))) {
+      setFormError(`⚠️ Required Field Missing: Starting Weight (${formData.unitPreference}) is strictly required (must be greater than 0).`);
+      return false;
+    }
+
+    return true;
+  };
+
+  const validateStep3 = () => {
+    setFormError('');
+    if (!formData.goalWeight || parseFloat(formData.goalWeight) <= 0 || isNaN(parseFloat(formData.goalWeight))) {
+      setFormError(`⚠️ Required Field Missing: Goal Weight (${formData.unitPreference}) is strictly required (must be greater than 0).`);
+      return false;
+    }
+    return true;
+  };
+
+  const handleNextStep = () => {
+    if (step === 1 && !validateStep1()) return;
+    if (step === 2 && !validateStep2()) return;
+    setFormError('');
+    setStep(prev => prev + 1);
+  };
 
   useEffect(() => {
     if (!currentUser) return;
@@ -127,6 +212,18 @@ function Clients() {
 
   const handleAddClient = async (e) => {
     e.preventDefault();
+    if (!validateStep1()) {
+      setStep(1);
+      return;
+    }
+    if (!validateStep2()) {
+      setStep(2);
+      return;
+    }
+    if (!validateStep3()) {
+      setStep(3);
+      return;
+    }
     setIsSubmitting(true);
     try {
       await addDoc(collection(db, 'clients'), {
@@ -142,22 +239,65 @@ function Clients() {
       setIsModalOpen(false);
       setFormData({ name: '', phone: '', email: '', initialWeight: '', goalWeight: '', height: '', unitPreference: 'kg', dob: '', gender: '', occupation: '', tags: [], customTags: [], injuries: '' });
       setStep(1);
-    } catch (e) { alert(e.message); } finally { setIsSubmitting(false); }
+      setFormError('');
+    } catch (e) { 
+      console.error(e);
+      alert("Failed to save athlete: " + e.message); 
+    } finally { setIsSubmitting(false); }
+  };
+
+  const handleDeleteClient = (e, clientId, clientName) => {
+    e.stopPropagation();
+    setAthleteToDelete({ id: clientId, name: clientName });
+  };
+
+  const confirmDeleteAthlete = async () => {
+    if (!athleteToDelete) return;
+    setIsDeletingAthlete(true);
+    try {
+      await deleteDoc(doc(db, 'clients', athleteToDelete.id));
+      
+      // Clean up program assignments
+      try {
+        const paQuery = query(collection(db, 'programAssignments'), where('clientId', '==', athleteToDelete.id));
+        const paDocs = await getDocs(paQuery);
+        for (const d of paDocs.docs) {
+          await deleteDoc(doc(db, 'programAssignments', d.id));
+        }
+      } catch (err) {
+        console.warn("Clean up programAssignments error:", err);
+      }
+
+      // Clean up sessions
+      try {
+        const sessQuery = query(collection(db, 'sessions'), where('clientId', '==', athleteToDelete.id));
+        const sessDocs = await getDocs(sessQuery);
+        for (const d of sessDocs.docs) {
+          await deleteDoc(doc(db, 'sessions', d.id));
+        }
+      } catch (err) {
+        console.warn("Clean up sessions error:", err);
+      }
+      setAthleteToDelete(null);
+    } catch (error) {
+      console.error("Error deleting athlete:", error);
+      alert("Failed to delete athlete: " + error.message);
+    } finally {
+      setIsDeletingAthlete(false);
+    }
   };
 
   const handleToggleArchive = async (e, clientId, currentStatus) => {
     e.stopPropagation();
     const isArchiving = currentStatus !== 'archived';
-    if (window.confirm(isArchiving ? "Archive this athlete? They will be moved to the Past Athletes list." : "Restore this athlete to the active roster?")) {
-      const newStatus = isArchiving ? 'archived' : 'active';
-      try {
-        await updateDoc(doc(db, 'clients', clientId), {
-          status: newStatus
-        });
-      } catch (error) {
-        console.error("Error updating status:", error);
-        alert("Failed to update athlete status.");
-      }
+    const newStatus = isArchiving ? 'archived' : 'active';
+    try {
+      await updateDoc(doc(db, 'clients', clientId), {
+        status: newStatus
+      });
+    } catch (error) {
+      console.error("Error updating status:", error);
+      alert("Failed to update athlete status.");
     }
   };
 
@@ -253,13 +393,22 @@ function Clients() {
                   key={client.id} onClick={() => navigate(`/client/${client.id}`)}
                   className="bg-slate-900 border border-slate-800 rounded-3xl p-8 hover:border-indigo-500/50 transition-all group cursor-pointer shadow-xl relative overflow-hidden"
                 >
-                  <button 
-                    onClick={(e) => handleToggleArchive(e, client.id, client.status || 'active')}
-                    className="absolute top-4 left-4 p-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-600 hover:text-indigo-400 opacity-0 group-hover:opacity-100 transition-all z-10"
-                    title={viewTab === 'active' ? "Archive Athlete" : "Restore Athlete"}
-                  >
-                    {viewTab === 'active' ? <Archive size={16} /> : <ArchiveRestore size={16} />}
-                  </button>
+                  <div className="absolute top-4 left-4 flex gap-1 z-10">
+                    <button 
+                      onClick={(e) => handleToggleArchive(e, client.id, client.status || 'active')}
+                      className="p-2 bg-slate-950/80 backdrop-blur-md border border-slate-800 rounded-xl text-slate-400 hover:text-indigo-400 opacity-0 group-hover:opacity-100 transition-all"
+                      title={viewTab === 'active' ? "Archive Athlete" : "Restore Athlete"}
+                    >
+                      {viewTab === 'active' ? <Archive size={15} /> : <ArchiveRestore size={15} />}
+                    </button>
+                    <button 
+                      onClick={(e) => handleDeleteClient(e, client.id, client.name)}
+                      className="p-2 bg-slate-950/80 backdrop-blur-md border border-slate-800 rounded-xl text-rose-500 hover:text-rose-400 hover:bg-rose-950/40 opacity-0 group-hover:opacity-100 transition-all"
+                      title="Delete Athlete Permanently"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
 
                   <div className={`absolute top-0 right-0 ${hasProgram ? 'bg-indigo-600' : 'bg-slate-800'} text-[8px] font-black uppercase px-4 py-1.5 rounded-bl-xl tracking-[0.2em]`}>
                     {hasProgram ? 'PROGRAMMED' : 'NO PLAN'}
@@ -302,22 +451,51 @@ function Clients() {
               <h2 className="text-2xl sm:text-4xl font-black italic uppercase tracking-tighter leading-none text-white">ONBOARD <span className="text-indigo-600">ATHLETE</span></h2>
               <div className="flex gap-1.5 self-start sm:self-auto">{[1, 2, 3].map(i => (<div key={i} className={`h-1.5 w-6 sm:w-8 rounded-full transition-all ${step >= i ? 'bg-indigo-600' : 'bg-slate-800'}`} />))}</div>
             </div>
+
+            {formError && (
+              <div className="mb-6 bg-rose-500/10 border border-rose-500/30 text-rose-400 p-3.5 rounded-xl text-xs font-bold flex items-center justify-between">
+                <span>{formError}</span>
+                <button type="button" onClick={() => setFormError('')} className="hover:text-white"><X size={14} /></button>
+              </div>
+            )}
+
             <form onSubmit={handleAddClient} className="space-y-6">
               {step === 1 && (
                 <div className="space-y-4">
                   <p className="text-slate-500 text-[10px] font-black uppercase tracking-[0.2em]">Step 1: Athlete Identity</p>
                   <div>
-                    <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Full Name *</label>
-                    <input name="name" type="text" value={formData.name} onChange={handleChange} placeholder="Athlete Name" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" required />
+                    <div className="flex justify-between items-center mb-2">
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest">Full Name <span className="text-rose-500">*</span></label>
+                      {!formData.name.trim() && formError && (
+                        <span className="text-rose-400 text-[10px] font-bold animate-pulse">Required Field</span>
+                      )}
+                    </div>
+                    <input 
+                      name="name" 
+                      type="text" 
+                      value={formData.name} 
+                      onChange={(e) => {
+                        handleChange(e);
+                        if (formError) setFormError('');
+                      }} 
+                      placeholder="e.g. Juan Dela Cruz" 
+                      className={`w-full bg-slate-950 border rounded-xl px-4 py-3 outline-none text-white text-sm font-bold transition-all ${
+                        !formData.name.trim() && formError 
+                          ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-950/10' 
+                          : 'border-slate-800 focus:border-indigo-600'
+                      }`} 
+                      required 
+                    />
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Email</label>
-                      <input name="email" type="email" value={formData.email} onChange={handleChange} placeholder="athlete@lakas.com" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" />
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Email Address (Optional)</label>
+                      <input name="email" type="email" value={formData.email} onChange={handleChange} placeholder="athlete@lakas.com (Optional)" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" />
+                      <p className="text-[10px] text-slate-500 mt-1">If provided, must be a valid email containing @</p>
                     </div>
                     <div>
-                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Phone Number</label>
-                      <input name="phone" type="tel" value={formData.phone} onChange={handleChange} placeholder="09XX-XXX-XXXX" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" />
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Phone / CP Number (Optional)</label>
+                      <input name="phone" type="tel" value={formData.phone} onChange={handleChange} placeholder="09XX-XXX-XXXX (Optional)" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" />
                     </div>
                   </div>
                   <div className="mt-4">
@@ -359,32 +537,100 @@ function Clients() {
               )}
               {step === 2 && (
                 <div className="space-y-4">
-                  <p className="text-slate-500 text-[10px] font-black uppercase tracking-[0.2em]">Step 2: Physical Specs</p>
+                  <p className="text-slate-500 text-[10px] font-black uppercase tracking-[0.2em]">Step 2: Physical Specs & Measurements</p>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Date of Birth</label>
-                      <input name="dob" type="date" value={formData.dob} onChange={handleChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" />
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">
+                        Date of Birth / Age <span className="text-rose-500">*</span>
+                      </label>
+                      <input 
+                        name="dob" 
+                        type="date" 
+                        min={minBirthDate}
+                        max={maxBirthDate}
+                        value={formData.dob} 
+                        onChange={(e) => {
+                          handleChange(e);
+                          if (formError) setFormError('');
+                        }} 
+                        className={`w-full bg-slate-950 border rounded-xl px-4 py-3 outline-none text-white text-sm transition-all ${
+                          !formData.dob && formError ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-950/10' : 'border-slate-800 focus:border-indigo-600'
+                        }`}
+                        required 
+                      />
+                      <p className="text-[10px] text-slate-500 mt-1">Strictly Required (Min. 10 years old)</p>
                     </div>
                     <div>
-                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Gender</label>
-                      <select name="gender" value={formData.gender} onChange={handleChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm">
-                        <option value="">Select</option>
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">
+                        Gender <span className="text-rose-500">*</span>
+                      </label>
+                      <select 
+                        name="gender" 
+                        value={formData.gender} 
+                        onChange={(e) => {
+                          handleChange(e);
+                          if (formError) setFormError('');
+                        }} 
+                        className={`w-full bg-slate-950 border rounded-xl px-4 py-3 outline-none text-white text-sm transition-all ${
+                          !formData.gender && formError ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-950/10' : 'border-slate-800 focus:border-indigo-600'
+                        }`}
+                        required
+                      >
+                        <option value="">Select Gender *</option>
                         <option value="Male">Male</option>
                         <option value="Female">Female</option>
                       </select>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
-                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Height (cm)</label>
-                      <input name="height" type="number" value={formData.height} onChange={handleChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" />
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">
+                        Height (cm) <span className="text-rose-500">*</span>
+                      </label>
+                      <input 
+                        name="height" 
+                        type="number" 
+                        step="any" 
+                        min="1" 
+                        placeholder="e.g. 170" 
+                        value={formData.height} 
+                        onChange={(e) => {
+                          handleChange(e);
+                          if (formError) setFormError('');
+                        }} 
+                        className={`w-full bg-slate-950 border rounded-xl px-4 py-3 outline-none text-white text-sm font-bold transition-all ${
+                          (!formData.height || parseFloat(formData.height) <= 0) && formError ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-950/10' : 'border-slate-800 focus:border-indigo-600'
+                        }`}
+                        required 
+                      />
                     </div>
                     <div>
-                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Unit</label>
-                      <select name="unitPreference" value={formData.unitPreference} onChange={handleChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm">
-                        <option value="kg">kg</option>
-                        <option value="lbs">lbs</option>
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Weight Unit</label>
+                      <select name="unitPreference" value={formData.unitPreference} onChange={handleChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm font-bold text-indigo-400">
+                        <option value="kg">kg (Kilograms)</option>
+                        <option value="lbs">lbs (Pounds)</option>
                       </select>
+                    </div>
+                    <div>
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">
+                        Starting Weight ({formData.unitPreference}) <span className="text-rose-500">*</span>
+                      </label>
+                      <input 
+                        name="initialWeight" 
+                        type="number" 
+                        step="any" 
+                        min="1" 
+                        placeholder={`e.g. ${formData.unitPreference === 'lbs' ? '150' : '70'}`} 
+                        value={formData.initialWeight} 
+                        onChange={(e) => {
+                          handleChange(e);
+                          if (formError) setFormError('');
+                        }} 
+                        className={`w-full bg-slate-950 border rounded-xl px-4 py-3 outline-none text-white text-sm font-bold transition-all ${
+                          (!formData.initialWeight || parseFloat(formData.initialWeight) <= 0) && formError ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-950/10' : 'border-slate-800 focus:border-indigo-600'
+                        }`}
+                        required 
+                      />
                     </div>
                   </div>
                 </div>
@@ -394,12 +640,29 @@ function Clients() {
                   <p className="text-slate-500 text-[10px] font-black uppercase tracking-[0.2em]">Step 3: Goals & Vision</p>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Starting Weight</label>
-                      <input name="initialWeight" type="number" value={formData.initialWeight} onChange={handleChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" />
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">
+                        Goal Weight ({formData.unitPreference}) <span className="text-rose-500">*</span>
+                      </label>
+                      <input 
+                        name="goalWeight" 
+                        type="number" 
+                        step="any" 
+                        min="1" 
+                        placeholder={`e.g. ${formData.unitPreference === 'lbs' ? '160' : '75'}`} 
+                        value={formData.goalWeight} 
+                        onChange={(e) => {
+                          handleChange(e);
+                          if (formError) setFormError('');
+                        }} 
+                        className={`w-full bg-slate-950 border rounded-xl px-4 py-3 outline-none text-white text-sm font-bold transition-all ${
+                          (!formData.goalWeight || parseFloat(formData.goalWeight) <= 0) && formError ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-950/10' : 'border-slate-800 focus:border-indigo-600'
+                        }`}
+                        required 
+                      />
                     </div>
                     <div>
-                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Goal Weight</label>
-                      <input name="goalWeight" type="number" value={formData.goalWeight} onChange={handleChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" />
+                      <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Occupation / Background</label>
+                      <input name="occupation" type="text" value={formData.occupation} onChange={handleChange} placeholder="e.g. Software Engineer / Student" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm" />
                     </div>
                   </div>
                   <div>
@@ -415,21 +678,66 @@ function Clients() {
                       ))}
                     </div>
                   </div>
+                  <div>
+                    <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Injuries / Health Notes</label>
+                    <textarea name="injuries" value={formData.injuries} onChange={handleChange} placeholder="Any medical considerations or past injuries..." className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 focus:border-indigo-600 outline-none text-white text-sm h-20 resize-none" />
+                  </div>
                 </div>
               )}
-              <div className="flex gap-3">
+              <div className="flex gap-3 pt-2">
                 {step > 1 ? (
-                  <button type="button" onClick={() => setStep(step - 1)} className="flex-1 py-4 rounded-2xl border border-slate-800 text-slate-500 font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2"><ChevronLeft size={14} /> Back</button>
+                  <button type="button" onClick={() => { setFormError(''); setStep(step - 1); }} className="flex-1 py-4 rounded-2xl border border-slate-800 text-slate-500 font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2"><ChevronLeft size={14} /> Back</button>
                 ) : (
-                  <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 py-4 rounded-2xl border border-slate-800 text-slate-500 font-black uppercase text-[10px] tracking-widest">Cancel</button>
+                  <button type="button" onClick={() => { setFormError(''); setIsModalOpen(false); }} className="flex-1 py-4 rounded-2xl border border-slate-800 text-slate-500 font-black uppercase text-[10px] tracking-widest">Cancel</button>
                 )}
                 {step < 3 ? (
-                  <button type="button" onClick={() => setStep(step + 1)} className="flex-1 py-4 rounded-2xl bg-indigo-600 text-white font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2">Next <ChevronRight size={14} /></button>
+                  <button type="button" onClick={handleNextStep} className="flex-1 py-4 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2">Next <ChevronRight size={14} /></button>
                 ) : (
-                  <button type="submit" disabled={isSubmitting || !formData.name} className="flex-1 py-4 rounded-2xl bg-indigo-600 text-white font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30">{isSubmitting ? 'Saving...' : <>Save Athlete <ArrowRight size={14} /></>}</button>
+                  <button type="submit" disabled={isSubmitting || !formData.name} className="flex-1 py-4 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30">{isSubmitting ? 'Saving...' : <>Save Athlete <ArrowRight size={14} /></>}</button>
                 )}
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Delete Confirmation Modal */}
+      {athleteToDelete && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[150] flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-rose-500/30 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-6">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/20 text-rose-500 flex items-center justify-center flex-shrink-0">
+                <Trash2 size={24} />
+              </div>
+              <div>
+                <h3 className="text-xl font-black italic uppercase text-white tracking-tight">Delete Athlete?</h3>
+                <p className="text-xs text-slate-400 font-bold mt-1">This action is permanent and cannot be undone.</p>
+              </div>
+            </div>
+
+            <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 space-y-2 text-xs">
+              <p className="text-slate-300 font-bold">Athlete: <span className="text-rose-400">{athleteToDelete.name}</span></p>
+              <p className="text-slate-400 text-[11px]">Deleting this athlete will remove their profile, training assignments, and recorded workout sessions.</p>
+            </div>
+
+            <div className="flex gap-3">
+              <button 
+                type="button" 
+                onClick={() => setAthleteToDelete(null)}
+                disabled={isDeletingAthlete}
+                className="flex-1 py-3.5 rounded-2xl border border-slate-800 text-slate-400 hover:text-white text-[10px] font-black uppercase tracking-widest transition-all"
+              >
+                Cancel
+              </button>
+              <button 
+                type="button" 
+                onClick={confirmDeleteAthlete}
+                disabled={isDeletingAthlete}
+                className="flex-1 py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-black uppercase tracking-widest shadow-lg shadow-rose-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {isDeletingAthlete ? 'Deleting...' : 'Yes, Delete'}
+              </button>
+            </div>
           </div>
         </div>
       )}

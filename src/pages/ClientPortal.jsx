@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
 import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
@@ -37,13 +37,32 @@ const UPCOMING_SCHEDULE = [];
 export default function ClientPortal() {
   const { currentUser } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const urlClientId = searchParams.get('client');
+
   const [firestoreClients, setFirestoreClients] = useState([]);
   const [selectedClientId, setSelectedClientId] = useState('');
   const [records, setRecords] = useState([]);
+  const [firestoreSessions, setFirestoreSessions] = useState([]);
+  const [activeAssignment, setActiveAssignment] = useState(null);
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'prs' | 'history' | 'schedule'
   const [selectedCertPR, setSelectedCertPR] = useState(null);
   const [videoModalUrl, setVideoModalUrl] = useState(null);
   const [exportToast, setExportToast] = useState(null);
+
+  // Dynamic Coach Name
+  const coachName = useMemo(() => {
+    if (currentUser?.displayName && !currentUser.displayName.includes('Demo')) {
+      return currentUser.displayName;
+    }
+    if (currentUser?.displayName) {
+      return currentUser.displayName.replace(' (Demo)', '');
+    }
+    if (currentUser?.email) {
+      return currentUser.email.split('@')[0];
+    }
+    return 'Coach';
+  }, [currentUser]);
 
   // Firestore Live Listener for Athletes created by coach
   useEffect(() => {
@@ -55,21 +74,30 @@ export default function ClientPortal() {
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const list = snapshot.docs.map(d => {
         const data = d.data();
+        let formattedDate = 'Active';
+        if (data.joinedDate) {
+          formattedDate = data.joinedDate;
+        } else if (data.createdAt?.seconds) {
+          formattedDate = new Date(data.createdAt.seconds * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        }
         return {
           id: d.id,
           name: data.name || 'Unnamed Athlete',
           category: data.tags?.[0] || 'Strength & Conditioning',
-          avatar: data.avatar || `https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200`,
-          joinedDate: 'Active',
-          streak: 1,
+          avatar: data.avatar || data.photoUrl || null,
+          joinedDate: formattedDate,
+          streak: data.streak || 1,
           unit: data.unitPreference || 'kg'
         };
       });
       setFirestoreClients(list);
       
-      // Auto select first real athlete if current selection is empty or invalid
+      // Auto select requested athlete or first real athlete if current selection is empty or invalid
       if (list.length > 0) {
         setSelectedClientId(prev => {
+          if (urlClientId && list.some(item => item.id === urlClientId)) {
+            return urlClientId;
+          }
           if (!prev || !list.some(item => item.id === prev)) {
             return list[0].id;
           }
@@ -82,7 +110,45 @@ export default function ClientPortal() {
       console.warn('Firestore clients error in ClientPortal:', err);
     });
     return () => unsubscribe();
-  }, [currentUser]);
+  }, [currentUser, urlClientId]);
+
+  // Firestore Live Listener for Sessions for active client
+  useEffect(() => {
+    if (!currentUser || !selectedClientId) {
+      setFirestoreSessions([]);
+      return;
+    }
+    const q = query(
+      collection(db, 'sessions'),
+      where('clientId', '==', selectedClientId),
+      where('coachId', '==', currentUser.uid)
+    );
+    const unsub = onSnapshot(q, (snapshot) => {
+      const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      docs.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+      setFirestoreSessions(docs);
+    }, (err) => console.warn('Sessions snapshot error in portal:', err));
+    return () => unsub();
+  }, [currentUser, selectedClientId]);
+
+  // Firestore Live Listener for Active Program Assignment
+  useEffect(() => {
+    if (!currentUser || !selectedClientId) {
+      setActiveAssignment(null);
+      return;
+    }
+    const q = query(
+      collection(db, 'programAssignments'),
+      where('clientId', '==', selectedClientId),
+      where('coachId', '==', currentUser.uid)
+    );
+    const unsub = onSnapshot(q, (snapshot) => {
+      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const active = list.find(a => a.status === 'active') || list[0] || null;
+      setActiveAssignment(active);
+    }, (err) => console.warn('Assignment snapshot error in portal:', err));
+    return () => unsub();
+  }, [currentUser, selectedClientId]);
 
   // Clients connected directly to live Firestore
   const allClients = useMemo(() => {
@@ -226,11 +292,52 @@ export default function ClientPortal() {
     }
   };
   
+  // Dynamic clientWorkouts from Firestore
+  const clientWorkouts = useMemo(() => {
+    return firestoreSessions.map(s => {
+      let vol = 0;
+      if (Array.isArray(s.exercises)) {
+        s.exercises.forEach(ex => {
+          if (Array.isArray(ex.sets)) {
+            ex.sets.forEach(st => {
+              vol += (parseFloat(st.weight) || 0) * (parseFloat(st.reps) || 0);
+            });
+          }
+        });
+      }
+      return {
+        id: s.id,
+        date: s.date ? new Date(s.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent',
+        title: s.programName || s.workoutName || 'Completed Workout Session',
+        exercises: (s.exercises || []).length,
+        volume: `${vol} ${activeClient?.unit || 'kg'}`,
+        duration: s.duration ? `${s.duration} mins` : '45 mins',
+        status: 'Verified Log'
+      };
+    });
+  }, [firestoreSessions, activeClient]);
+
+  // Dynamic upcoming schedule from active assignment or program
+  const upcomingSchedule = useMemo(() => {
+    if (activeAssignment && Array.isArray(activeAssignment.programWorkouts) && activeAssignment.programWorkouts.length > 0) {
+      return activeAssignment.programWorkouts.map((w, idx) => ({
+        day: `Day ${idx + 1}`,
+        title: w.name || `Workout Block ${idx + 1}`,
+        time: `${(w.exercises || []).length} Exercises Assigned`
+      }));
+    }
+    if (activeAssignment) {
+      return [
+        { day: 'Active Plan', title: activeAssignment.programName || 'Custom Athletic Program', time: 'Assigned Program' }
+      ];
+    }
+    return [];
+  }, [activeAssignment]);
+
   // Filter PR records for active client
   const clientPRs = activeClient
     ? records.filter(r => r.clientId === selectedClientId || (r.clientName && activeClient.name && r.clientName.toLowerCase().includes(activeClient.name.toLowerCase())))
     : [];
-  const clientWorkouts = activeClient ? (WORKOUT_HISTORY[selectedClientId] || []) : [];
 
   // Parse embeddable video URL
   const getEmbedUrl = (url) => {
@@ -275,11 +382,17 @@ export default function ClientPortal() {
                 <div className="bg-slate-900/90 border border-slate-800 p-2 rounded-2xl flex items-center gap-3">
                   <span className="text-[10px] text-slate-500 font-black uppercase tracking-wider px-2">Viewing As:</span>
                   <div className="flex items-center gap-2">
-                    <img 
-                      src={activeClient.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200'} 
-                      alt={activeClient.name} 
-                      className="w-9 h-9 rounded-xl object-cover border border-purple-500/40"
-                    />
+                    {activeClient.avatar ? (
+                      <img 
+                        src={activeClient.avatar} 
+                        alt={activeClient.name} 
+                        className="w-9 h-9 rounded-xl object-cover border border-purple-500/40"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-xl bg-purple-600/30 border border-purple-500/40 flex items-center justify-center font-black text-purple-300 text-xs italic">
+                        {activeClient.name ? activeClient.name.substring(0, 2).toUpperCase() : 'AT'}
+                      </div>
+                    )}
                     <select
                       value={selectedClientId}
                       onChange={(e) => setSelectedClientId(e.target.value)}
@@ -369,11 +482,17 @@ export default function ClientPortal() {
               <div className="bg-gradient-to-r from-slate-900 via-purple-950/40 to-slate-900 border border-slate-800 p-6 sm:p-8 rounded-3xl relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6">
                 <div className="flex items-center gap-5 z-10">
                   <div className="relative">
-                    <img 
-                      src={activeClient.avatar} 
-                      alt={activeClient.name}
-                      className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border-2 border-purple-500 shadow-xl"
-                    />
+                    {activeClient.avatar ? (
+                      <img 
+                        src={activeClient.avatar} 
+                        alt={activeClient.name}
+                        className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border-2 border-purple-500 shadow-xl"
+                      />
+                    ) : (
+                      <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-indigo-600 to-purple-600 flex items-center justify-center font-black text-white text-2xl sm:text-3xl italic uppercase border-2 border-purple-500/50 shadow-xl">
+                        {activeClient.name ? activeClient.name.substring(0, 2).toUpperCase() : 'AT'}
+                      </div>
+                    )}
                     <span className="absolute -bottom-2 -right-2 bg-amber-500 text-black text-[10px] font-black px-2 py-0.5 rounded-full shadow-lg flex items-center gap-1">
                       <Flame className="w-3 h-3 fill-black" /> {activeClient.streak} Day Streak
                     </span>
@@ -386,7 +505,7 @@ export default function ClientPortal() {
                       {activeClient.name}
                     </h2>
                     <p className="text-slate-400 text-xs mt-1">
-                      Training with Coach Alex since <span className="text-slate-200 font-bold">{activeClient.joinedDate}</span>
+                      Training with <span className="text-purple-300 font-bold">{coachName}</span> since <span className="text-slate-200 font-bold">{activeClient.joinedDate}</span>
                     </p>
                   </div>
                 </div>
@@ -471,21 +590,28 @@ export default function ClientPortal() {
                   <h3 className="text-xl font-black italic uppercase tracking-tight flex items-center gap-2 mb-1">
                     <Calendar className="w-5 h-5 text-indigo-400" /> Upcoming Workouts
                   </h3>
-                  <p className="text-slate-400 text-xs mb-6">Assigned by Coach Alex</p>
+                  <p className="text-slate-400 text-xs mb-6">Assigned by <span className="text-purple-300 font-bold">{coachName}</span></p>
 
-                  <div className="space-y-3">
-                    {UPCOMING_SCHEDULE.map((sch, i) => (
-                      <div key={i} className="bg-slate-950/80 border border-slate-800/80 p-4 rounded-2xl flex items-center justify-between">
-                        <div>
-                          <span className="text-[10px] font-black uppercase text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded">
-                            {sch.day} • {sch.time}
-                          </span>
-                          <h5 className="text-xs font-bold text-white mt-1.5">{sch.title}</h5>
+                  {upcomingSchedule.length > 0 ? (
+                    <div className="space-y-3">
+                      {upcomingSchedule.map((sch, i) => (
+                        <div key={i} className="bg-slate-950/80 border border-slate-800/80 p-4 rounded-2xl flex items-center justify-between">
+                          <div>
+                            <span className="text-[10px] font-black uppercase text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded">
+                              {sch.day} • {sch.time}
+                            </span>
+                            <h5 className="text-xs font-bold text-white mt-1.5">{sch.title}</h5>
+                          </div>
+                          <CheckCircle2 className="w-5 h-5 text-slate-600 shrink-0" />
                         </div>
-                        <CheckCircle2 className="w-5 h-5 text-slate-600 shrink-0" />
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="bg-slate-950/50 border border-slate-800/60 p-6 rounded-2xl text-center space-y-1.5">
+                      <p className="text-xs text-slate-300 font-bold">No assigned program schedule</p>
+                      <p className="text-[11px] text-slate-500">When {coachName} assigns a program, active workouts will automatically appear here.</p>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -581,22 +707,32 @@ export default function ClientPortal() {
           {activeTab === 'schedule' && (
             <div className="space-y-4">
               <h2 className="text-2xl font-black italic uppercase tracking-tight mb-2">Upcoming Training Calendar</h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {UPCOMING_SCHEDULE.map((sch, idx) => (
-                  <div key={idx} className="bg-slate-900/40 border border-slate-800 p-5 rounded-2xl">
-                    <span className="text-[10px] font-black text-indigo-400 bg-indigo-500/10 px-2.5 py-1 rounded-full uppercase">
-                      {sch.day}
-                    </span>
-                    <h3 className="text-base font-black italic text-white uppercase mt-3">{sch.title}</h3>
-                    <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" /> {sch.time}
-                    </p>
-                    <button className="mt-4 w-full bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold py-2 rounded-xl transition-all">
-                      View Session Plan
-                    </button>
-                  </div>
-                ))}
-              </div>
+              {upcomingSchedule.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {upcomingSchedule.map((sch, idx) => (
+                    <div key={idx} className="bg-slate-900/40 border border-slate-800 p-5 rounded-2xl">
+                      <span className="text-[10px] font-black text-indigo-400 bg-indigo-500/10 px-2.5 py-1 rounded-full uppercase">
+                        {sch.day}
+                      </span>
+                      <h3 className="text-base font-black italic text-white uppercase mt-3">{sch.title}</h3>
+                      <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-slate-500" /> {sch.time}
+                      </p>
+                      <button className="mt-4 w-full bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold py-2 rounded-xl transition-all">
+                        View Session Plan
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="bg-slate-900/40 border border-slate-800 p-12 rounded-3xl text-center space-y-3">
+                  <Calendar className="w-10 h-10 text-indigo-400/60 mx-auto" />
+                  <h3 className="text-base font-black italic uppercase text-white">No Active Program Calendar</h3>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    There are no scheduled workouts currently assigned to {activeClient.name}. Once a program is assigned, daily workout plans will appear here automatically.
+                  </p>
+                </div>
+              )}
             </div>
           )}
             </>

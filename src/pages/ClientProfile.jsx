@@ -8,7 +8,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { 
   Target, ChevronRight, X, Star, Clock, Check, History, ScrollText, ChevronLeft,
   Trophy, Award, Flame, Play, Share2, Sparkles, Calendar, Dumbbell, Video, User,
-  Download, CheckCircle2, Activity, ShieldCheck, Zap
+  Download, CheckCircle2, Activity, ShieldCheck, Zap, Trash2, ExternalLink
 } from 'lucide-react';
 
 function ClientProfile() {
@@ -41,6 +41,8 @@ function ClientProfile() {
   const [videoModalUrl, setVideoModalUrl] = useState(null);
   const [portalSubTab, setPortalSubTab] = useState('overview');
   const [exportToast, setExportToast] = useState(null);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const handleDownloadCertificate = (cert) => {
     if (!cert) return;
@@ -482,8 +484,35 @@ function ClientProfile() {
   }, [sessions, searchTerm]);
 
   const handleDeleteClient = async () => {
-    if (window.confirm("Delete athlete? This is permanent.")) {
-      try { await deleteDoc(doc(db, 'clients', clientId)); navigate('/'); } catch (e) { alert("Delete failed."); }
+    if (!clientId) return;
+    setIsDeleting(true);
+    try {
+      await deleteDoc(doc(db, 'clients', clientId));
+      try {
+        const paQuery = query(collection(db, 'programAssignments'), where('clientId', '==', clientId));
+        const paDocs = await getDocs(paQuery);
+        for (const d of paDocs.docs) {
+          await deleteDoc(doc(db, 'programAssignments', d.id));
+        }
+      } catch (err) {
+        console.warn("Cleanup assignments failed:", err);
+      }
+      try {
+        const sessQuery = query(collection(db, 'sessions'), where('clientId', '==', clientId));
+        const sessDocs = await getDocs(sessQuery);
+        for (const d of sessDocs.docs) {
+          await deleteDoc(doc(db, 'sessions', d.id));
+        }
+      } catch (err) {
+        console.warn("Cleanup sessions failed:", err);
+      }
+      setIsDeleteModalOpen(false);
+      navigate('/clients');
+    } catch (e) {
+      console.error("Delete client error:", e);
+      alert("Failed to delete athlete: " + (e.message || e));
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -621,9 +650,19 @@ function ClientProfile() {
             </div>
             <div className="flex flex-wrap gap-2 sm:gap-3 w-full sm:w-auto">
               <button 
-                onClick={() => setHistoryTab('portal')} 
+                type="button"
+                onClick={() => {
+                  setIsEditing(false);
+                  setHistoryTab('portal');
+                  setTimeout(() => {
+                    const el = document.getElementById('portal-preview-section');
+                    if (el) {
+                      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                  }, 100);
+                }} 
                 className={`flex-1 sm:flex-none py-3 px-4 sm:px-5 rounded-xl sm:rounded-2xl flex items-center justify-center gap-1.5 transition-all text-[10px] font-black uppercase tracking-widest border ${
-                  historyTab === 'portal' 
+                  historyTab === 'portal' && !isEditing
                     ? 'bg-purple-600 text-white border-purple-400 shadow-[0_0_20px_rgba(168,85,247,0.4)]' 
                     : 'bg-purple-950/40 hover:bg-purple-900/40 text-purple-300 border-purple-500/30'
                 }`}
@@ -697,19 +736,28 @@ function ClientProfile() {
                 </form>
 
                 <div className="pt-8 border-t border-zinc-800/50">
-                  <h3 className="text-zinc-500 text-[10px] font-black uppercase tracking-[0.3em] mb-6">Danger Zone</h3>
+                  <h3 className="text-rose-500/80 text-[10px] font-black uppercase tracking-[0.3em] mb-4 flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span> Danger Zone
+                  </h3>
+                  <p className="text-xs text-slate-400 mb-6 font-medium">Irreversible actions for this athlete's record.</p>
                   <div className="flex flex-wrap gap-4">
                     <button 
+                      type="button"
                       onClick={handleToggleStatus} 
-                      className="bg-zinc-950 hover:bg-indigo-950 text-indigo-400 text-[10px] font-black uppercase tracking-widest py-3 px-6 rounded-2xl border border-zinc-800 transition-colors"
+                      className="bg-slate-950 hover:bg-indigo-950 text-indigo-400 text-[10px] font-black uppercase tracking-widest py-3.5 px-6 rounded-2xl border border-slate-800 hover:border-indigo-500/40 transition-all"
                     >
                       {client.status === 'archived' ? 'Restore Athlete to Roster' : 'Archive Athlete'}
                     </button>
                     <button 
-                      onClick={handleDeleteClient} 
-                      className="bg-zinc-950 hover:bg-red-900/20 text-red-500 text-[10px] font-black uppercase tracking-widest py-3 px-6 rounded-2xl border border-zinc-800 transition-colors"
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsDeleteModalOpen(true);
+                      }} 
+                      className="bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 hover:text-rose-200 text-[10px] font-black uppercase tracking-widest py-3.5 px-6 rounded-2xl border border-rose-500/30 hover:border-rose-500/60 transition-all shadow-lg shadow-rose-950/50 flex items-center gap-2"
                     >
-                      Delete Athlete Permanently
+                      <Trash2 size={14} /> Delete Athlete Permanently
                     </button>
                   </div>
                 </div>
@@ -854,7 +902,7 @@ function ClientProfile() {
           </div>
         </div>
 
-        <div className="mt-8">
+        <div id="portal-preview-section" className="mt-8 scroll-mt-24">
           <div className="flex items-center gap-8 border-b border-zinc-800 mb-8 overflow-x-auto no-scrollbar">
             <button onClick={() => setHistoryTab('workouts')} className={`pb-4 text-xs font-black uppercase tracking-[0.2em] transition-all border-b-2 ${historyTab === 'workouts' ? 'border-indigo-500 text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>Live Sessions</button>
             <button onClick={() => setHistoryTab('programming')} className={`pb-4 text-xs font-black uppercase tracking-[0.2em] transition-all border-b-2 ${historyTab === 'programming' ? 'border-indigo-500 text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>Programming History</button>
@@ -971,6 +1019,13 @@ function ClientProfile() {
                     <p className="text-zinc-400 text-xs mt-1 flex items-center gap-2">
                       <ShieldCheck size={12} className="text-emerald-400" /> Self-Service Client Portal Preview
                     </p>
+                    <button 
+                      type="button"
+                      onClick={() => navigate(`/portal?client=${clientId}`)}
+                      className="mt-3 bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-black uppercase tracking-widest px-4 py-2 rounded-xl transition-all shadow-lg shadow-purple-600/30 flex items-center gap-2 w-fit"
+                    >
+                      Open Full Portal Page <ExternalLink size={12} />
+                    </button>
                   </div>
                 </div>
 
@@ -1421,6 +1476,47 @@ function ClientProfile() {
                   </a>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Permanent Delete Confirmation Modal */}
+      {isDeleteModalOpen && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[150] flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-rose-500/30 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-6">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/20 text-rose-500 flex items-center justify-center flex-shrink-0">
+                <Trash2 size={24} />
+              </div>
+              <div>
+                <h3 className="text-xl font-black italic uppercase text-white tracking-tight">Delete Athlete?</h3>
+                <p className="text-xs text-slate-400 font-bold mt-1">This action is permanent and cannot be undone.</p>
+              </div>
+            </div>
+
+            <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 space-y-2 text-xs">
+              <p className="text-slate-300 font-bold">Athlete: <span className="text-rose-400">{client?.name || 'Selected Athlete'}</span></p>
+              <p className="text-slate-400 text-[11px]">Deleting this athlete will remove their profile, training assignments, and recorded workout sessions.</p>
+            </div>
+
+            <div className="flex gap-3">
+              <button 
+                type="button" 
+                onClick={() => setIsDeleteModalOpen(false)}
+                disabled={isDeleting}
+                className="flex-1 py-3.5 rounded-2xl border border-slate-800 text-slate-400 hover:text-white text-[10px] font-black uppercase tracking-widest transition-all"
+              >
+                Cancel
+              </button>
+              <button 
+                type="button" 
+                onClick={handleDeleteClient}
+                disabled={isDeleting}
+                className="flex-1 py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-black uppercase tracking-widest shadow-lg shadow-rose-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {isDeleting ? 'Deleting...' : 'Yes, Delete'}
+              </button>
             </div>
           </div>
         </div>

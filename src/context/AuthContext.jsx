@@ -14,16 +14,16 @@ export const AuthProvider = ({ children }) => {
       const user = cred.user;
       setCurrentUser({
         uid: user.uid,
-        displayName: 'Coach Alex (Demo)',
-        email: 'alex@lakasfit.com',
+        displayName: 'Coach (Demo)',
+        email: 'coach@lakasfit.com',
         isDemo: true
       });
     } catch (err) {
       console.warn("Anonymous auth fallback:", err);
       setCurrentUser({
         uid: 'demo-coach-123',
-        displayName: 'Coach Alex (Demo)',
-        email: 'alex@lakasfit.com',
+        displayName: 'Coach (Demo)',
+        email: 'coach@lakasfit.com',
         isDemo: true
       });
     }
@@ -44,8 +44,8 @@ export const AuthProvider = ({ children }) => {
       if (user) {
         setCurrentUser(prev => ({
           uid: user.uid,
-          displayName: user.displayName || prev?.displayName || 'Coach Alex',
-          email: user.email || prev?.email || 'alex@lakasfit.com',
+          displayName: user.displayName || prev?.displayName || 'Coach',
+          email: user.email || prev?.email || 'coach@lakasfit.com',
           isDemo: prev?.isDemo || false
         }));
       } else {
