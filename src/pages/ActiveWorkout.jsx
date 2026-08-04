@@ -24,6 +24,38 @@ function ActiveWorkout() {
   const [elapsedTime, setElapsedTime] = useState(0);
   const [activeWorkoutName, setActiveWorkoutName] = useState('');
   const [prNotification, setPrNotification] = useState(null);
+  const [weightUnit, setWeightUnit] = useState('kg');
+
+  const toggleWeightUnit = (newUnit) => {
+    if (newUnit === weightUnit) return;
+    
+    // Auto convert active numeric weights if coach switches unit mid-session
+    const convert = (val) => {
+      if (!val || isNaN(parseFloat(val))) return val;
+      const num = parseFloat(val);
+      if (newUnit === 'lbs') {
+        // kg -> lbs
+        return (Math.round(num * 2.20462 * 2) / 2).toString();
+      } else {
+        // lbs -> kg
+        return (Math.round((num / 2.20462) * 2) / 2).toString();
+      }
+    };
+
+    setExercises(prev => prev.map(ex => ({
+      ...ex,
+      sets: ex.sets.map(s => ({
+        ...s,
+        weight: s.weight ? convert(s.weight) : s.weight
+      }))
+    })));
+
+    if (bodyWeight) {
+      setBodyWeight(prev => convert(prev));
+    }
+
+    setWeightUnit(newUnit);
+  };
 
   // Helper to check and auto-sync PR to lakas_records
   const checkAndAutoSyncPR = (exerciseName, weight, reps) => {
@@ -59,7 +91,7 @@ function ActiveWorkout() {
           exercise: exerciseName.trim(),
           category: 'Strength',
           weight: w,
-          unit: client?.unitPreference || 'kg',
+          unit: weightUnit,
           reps: r,
           date: new Date().toISOString().split('T')[0],
           notes: `Auto-synced from Live Session (${activeWorkoutName || 'Active Workout'})`,
@@ -75,7 +107,7 @@ function ActiveWorkout() {
           exercise: exerciseName.trim(),
           weight: w,
           reps: r,
-          unit: client?.unitPreference || 'kg'
+          unit: weightUnit
         });
         setTimeout(() => setPrNotification(null), 5000);
       }
@@ -127,6 +159,9 @@ function ActiveWorkout() {
             return;
           }
           setClient(clientData);
+          if (clientData.unitPreference) {
+            setWeightUnit(clientData.unitPreference);
+          }
         } else {
           navigate('/');
         }
@@ -199,11 +234,33 @@ function ActiveWorkout() {
       setActiveWorkoutName(workout.name);
     }
 
-    const newExercises = exercisesList.map(ex => ({
-      name: ex.name,
-      notes: ex.notes || '',
-      sets: [{ weight: '', reps: '', completed: false }]
-    }));
+    const newExercises = exercisesList.map(ex => {
+      // Determine how many sets are prescribed in the program template (defaults to 3 if not specified)
+      const numSets = Math.max(1, parseInt(ex.targetSets || (Array.isArray(ex.sets) ? ex.sets.length : ex.sets)) || 3);
+      const targetRepsVal = ex.targetReps || '';
+
+      // Auto-generate the exact number of set rows prescribed in the program!
+      const initialSets = Array.from({ length: numSets }, () => ({
+        weight: '',
+        reps: targetRepsVal,
+        completed: false
+      }));
+
+      // Combine target reps and coaching notes for clear visual guidance
+      let displayNotes = ex.notes || '';
+      if (ex.targetReps) {
+        const repsCue = `Target: ${numSets} Sets × ${ex.targetReps}`;
+        displayNotes = displayNotes ? `${repsCue} • ${displayNotes}` : repsCue;
+      }
+
+      return {
+        name: ex.name,
+        notes: displayNotes,
+        targetSets: numSets,
+        targetReps: targetRepsVal,
+        sets: initialSets
+      };
+    });
 
     setExercises(prev => {
       // 1. Identify work that is already finalized (at least one set checked 'Done')
@@ -331,6 +388,7 @@ function ActiveWorkout() {
         coachId: currentUser.uid,
         clientName: client?.name || 'Unknown Athlete',
         date: serverTimestamp(),
+        unit: weightUnit,
         bodyWeight: (bodyWeight && bodyWeight.toString().trim() !== '') ? parseFloat(bodyWeight) : null,
         calories: (calories && calories.toString().trim() !== '') ? parseInt(calories) : null,
         protein: (protein && protein.toString().trim() !== '') ? parseInt(protein) : null,
@@ -375,7 +433,36 @@ function ActiveWorkout() {
 
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 mb-8 sm:mb-10">
           <div>
-            <p className="text-indigo-500 font-black text-[10px] uppercase tracking-[0.4em] mb-2">{client?.name}</p>
+            <div className="flex items-center justify-between gap-4 mb-2">
+              <p className="text-indigo-500 font-black text-[10px] uppercase tracking-[0.4em]">{client?.name}</p>
+              
+              {/* Unit Toggle Switch */}
+              <div className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 p-1 rounded-xl shadow-inner">
+                <button
+                  type="button"
+                  onClick={() => toggleWeightUnit('kg')}
+                  className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
+                    weightUnit === 'kg'
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  KG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleWeightUnit('lbs')}
+                  className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
+                    weightUnit === 'lbs'
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  LBS
+                </button>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-3 sm:gap-4">
               <div className="flex flex-col">
                 <h1 className="text-3xl sm:text-5xl font-black italic uppercase tracking-tighter leading-none">Live Session</h1>
@@ -442,7 +529,7 @@ function ActiveWorkout() {
               onChange={(e) => setBodyWeight(e.target.value)}
               className="bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 w-28 text-right text-indigo-400 font-black italic text-lg outline-none focus:border-indigo-600"
             />
-            <span className="text-zinc-600 text-[10px] font-black uppercase">{client?.unitPreference || 'kg'}</span>
+            <span className="text-indigo-400 text-[10px] font-black uppercase bg-indigo-950/60 border border-indigo-800/40 px-2 py-1 rounded-md">{weightUnit}</span>
           </div>
         </div>
 
@@ -564,7 +651,14 @@ function ActiveWorkout() {
                 )}
               </div>
               
-              <div className="space-y-4">
+              <div className="space-y-3">
+                <div className="grid grid-cols-[2rem_1fr_1fr_2.5rem_3.5rem] items-center gap-3 px-4 text-[9px] font-black uppercase text-zinc-500 tracking-wider">
+                  <span className="text-center">SET</span>
+                  <span>WEIGHT ({weightUnit.toUpperCase()})</span>
+                  <span className="text-center">REPS</span>
+                  <span></span>
+                  <span className="text-center">DONE</span>
+                </div>
                 {ex.sets.map((set, setIndex) => (
                   <div 
                     key={setIndex} 
@@ -576,7 +670,7 @@ function ActiveWorkout() {
                       {setIndex + 1}
                     </span>
                     <input 
-                      type="number" placeholder={client?.unitPreference || 'kg'} 
+                      type="number" placeholder={weightUnit} 
                       className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 outline-none focus:border-indigo-600 text-white font-black italic text-lg placeholder:text-zinc-700 disabled:opacity-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       value={set.weight}
                       onChange={(e) => updateSet(exIndex, setIndex, 'weight', e.target.value)}

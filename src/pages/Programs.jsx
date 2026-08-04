@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Sidebar from '../components/layout/Sidebar';
-import { ScrollText, Plus, Trash2, Save, ChevronRight, Dumbbell, X, ArrowUp, ArrowDown, User, Check, Copy, History, Search, Filter } from 'lucide-react';
+import { ScrollText, Plus, Trash2, Save, ChevronRight, Dumbbell, X, ArrowUp, ArrowDown, User, Check, Copy, History, Search, Filter, Layers, Zap } from 'lucide-react';
 import { db } from '../firebase/config';
 import { collection, addDoc, query, where, onSnapshot, serverTimestamp, deleteDoc, doc, orderBy, updateDoc, getDoc, getDocs } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
@@ -14,6 +14,67 @@ const EXERCISE_LIBRARY = [
   "Bicep Curls", "Hammer Curls", "Tricep Pushdown", "Skullcrushers", "Dips",
   "Plank", "Hanging Leg Raise", "Ab Wheel", "Russian Twist"
 ].sort();
+
+const PRESET_TEMPLATES = {
+  ppl: {
+    name: 'Push / Pull / Legs (6-Day Hypertrophy Split)',
+    workouts: [
+      {
+        name: 'Push Day (Chest, Shoulders, Triceps)',
+        exercises: [
+          { name: 'BARBELL BENCH PRESS', targetSets: 4, targetReps: '8-10', notes: 'Heavy compound press. Rest 2-3 mins.' },
+          { name: 'INCLINE DUMBBELL PRESS', targetSets: 3, targetReps: '10-12', notes: 'Upper chest focus. Squeeze at top.' },
+          { name: 'OVERHEAD PRESS', targetSets: 3, targetReps: '8-10', notes: 'Strict standing press. Brace core.' },
+          { name: 'LATERAL RAISE', targetSets: 4, targetReps: '12-15', notes: 'Control eccentric on side delts.' },
+          { name: 'TRICEP PUSHDOWN', targetSets: 3, targetReps: '12-15', notes: 'Keep elbows locked at sides.' }
+        ]
+      },
+      {
+        name: 'Pull Day (Back, Rear Delts, Biceps)',
+        exercises: [
+          { name: 'DEADLIFT', targetSets: 3, targetReps: '5', notes: 'Conventional stance. Reset each rep.' },
+          { name: 'LAT PULLDOWN', targetSets: 4, targetReps: '10-12', notes: 'Wide grip, pull chest to bar.' },
+          { name: 'SEATED ROW', targetSets: 3, targetReps: '10-12', notes: 'Squeeze shoulder blades together.' },
+          { name: 'FACE PULLS', targetSets: 3, targetReps: '15', notes: 'High pulley, pull toward forehead.' },
+          { name: 'BICEP CURLS', targetSets: 3, targetReps: '10-12', notes: 'Strict form, no swinging.' }
+        ]
+      },
+      {
+        name: 'Legs Day (Quads, Hamstrings, Calves)',
+        exercises: [
+          { name: 'BARBELL SQUAT', targetSets: 4, targetReps: '8', notes: 'Depth at parallel or lower.' },
+          { name: 'ROMANIAN DEADLIFT', targetSets: 3, targetReps: '10', notes: 'Hinge hips back, feel hamstring stretch.' },
+          { name: 'LEG PRESS', targetSets: 3, targetReps: '12', notes: 'Controlled tempo.' },
+          { name: 'LEG CURL', targetSets: 3, targetReps: '12-15', notes: 'Isolate hamstrings.' }
+        ]
+      }
+    ]
+  },
+  upperLower: {
+    name: 'Upper / Lower (4-Day Power & Strength Split)',
+    workouts: [
+      {
+        name: 'Upper Body A',
+        exercises: [
+          { name: 'BENCH PRESS', targetSets: 4, targetReps: '6-8', notes: 'Primary upper body push.' },
+          { name: 'BENT OVER ROW', targetSets: 4, targetReps: '6-8', notes: 'Heavy back row, overhand grip.' },
+          { name: 'SHOULDER PRESS', targetSets: 3, targetReps: '8-10', notes: 'Dumbbell or barbell.' },
+          { name: 'PULL-UPS', targetSets: 3, targetReps: '8-10', notes: 'Bodyweight or weighted.' },
+          { name: 'DIPS', targetSets: 3, targetReps: '10-12', notes: 'Chest/Tricep finisher.' }
+        ]
+      },
+      {
+        name: 'Lower Body A',
+        exercises: [
+          { name: 'BARBELL SQUAT', targetSets: 4, targetReps: '6-8', notes: 'Heavy quad driver.' },
+          { name: 'ROMANIAN DEADLIFT', targetSets: 4, targetReps: '8-10', notes: 'Posterior chain builder.' },
+          { name: 'GOBLET SQUAT', targetSets: 3, targetReps: '10-12', notes: 'Deep range of motion.' },
+          { name: 'HANGING LEG RAISE', targetSets: 3, targetReps: '12-15', notes: 'Core stabilization.' }
+        ]
+      }
+    ]
+  }
+};
 
 function Programs() {
   const { currentUser } = useAuth();
@@ -111,12 +172,18 @@ function Programs() {
     const mappedWorkouts = (program.workouts || []).map((w, wIdx) => ({ 
       ...w, 
       id: Date.now() + wIdx, 
-      exercises: (w.exercises || []).map((ex, exIdx) => ({ ...ex, id: Date.now() + wIdx + exIdx })) 
+      exercises: (w.exercises || []).map((ex, exIdx) => ({
+        ...ex,
+        id: Date.now() + wIdx * 100 + exIdx,
+        targetSets: parseInt(ex.targetSets) || 3,
+        targetReps: ex.targetReps || '10-12',
+        notes: ex.notes || ''
+      })) 
     }));
 
     // Ensure there's always at least one workout day in the builder
     if (mappedWorkouts.length === 0) {
-      setWorkouts([{ id: Date.now(), name: 'Day 1', exercises: [{ id: Date.now() + 1, name: '', notes: '' }] }]);
+      setWorkouts([{ id: Date.now(), name: 'Day 1', exercises: [{ id: Date.now() + 1, name: '', targetSets: 3, targetReps: '10-12', notes: '' }] }]);
     } else {
       setWorkouts(mappedWorkouts);
     }
@@ -125,7 +192,10 @@ function Programs() {
   };
 
   const addWorkout = () => {
-    setWorkouts(prev => [...prev, { id: Date.now(), name: `Day ${prev.length + 1}`, exercises: [{ id: Date.now() + 1, name: '', notes: '' }] }]);
+    setWorkouts(prev => [
+      ...prev,
+      { id: Date.now(), name: `Day ${prev.length + 1}`, exercises: [{ id: Date.now() + 1, name: '', targetSets: 3, targetReps: '10-12', notes: '' }] }
+    ]);
     setActiveWorkoutIndex(workouts.length); // Switch to the new workout
   };
 
@@ -142,8 +212,41 @@ function Programs() {
 
   const addExerciseField = () => {
     const newWorkouts = [...workouts];
-    newWorkouts[activeWorkoutIndex].exercises.push({ id: Date.now(), name: '', notes: '' });
+    newWorkouts[activeWorkoutIndex].exercises.push({
+      id: Date.now(),
+      name: '',
+      targetSets: 3,
+      targetReps: '10-12',
+      notes: ''
+    });
     setWorkouts(newWorkouts);
+  };
+
+  const loadPresetTemplate = (presetKey) => {
+    const template = PRESET_TEMPLATES[presetKey];
+    if (!template) return;
+
+    if (workouts.some(w => w.exercises.some(ex => ex.name.trim() !== ''))) {
+      if (!window.confirm(`Load "${template.name}"? This will replace your current builder entries.`)) {
+        return;
+      }
+    }
+
+    setProgramName(template.name);
+    const loadedWorkouts = template.workouts.map((w, wIdx) => ({
+      id: Date.now() + wIdx,
+      name: w.name,
+      exercises: w.exercises.map((ex, exIdx) => ({
+        id: Date.now() + wIdx * 100 + exIdx,
+        name: ex.name,
+        targetSets: ex.targetSets || 3,
+        targetReps: ex.targetReps || '10-12',
+        notes: ex.notes || ''
+      }))
+    }));
+
+    setWorkouts(loadedWorkouts);
+    setActiveWorkoutIndex(0);
   };
 
   const openAssignModal = (program) => {
@@ -290,11 +393,13 @@ function Programs() {
       const programData = {
         coachId: currentUser.uid,
         name: programName,
-        // Workouts array is already sanitized by the builder logic
+        // Workouts array with prescribed sets & reps preserved
         workouts: workouts.map(w => ({
           name: w.name.trim(),
           exercises: w.exercises.map(ex => ({
             name: ex.name.trim(),
+            targetSets: Math.max(1, parseInt(ex.targetSets) || 3),
+            targetReps: ex.targetReps ? ex.targetReps.trim() : '10-12',
             notes: ex.notes ? ex.notes.trim() : ''
           }))
         })),
@@ -326,7 +431,7 @@ function Programs() {
       
       // Reset and close
       setProgramName('');
-      setWorkouts([{ id: Date.now(), name: 'Day 1', exercises: [{ id: Date.now() + 1, name: '', notes: '' }] }]);
+      setWorkouts([{ id: Date.now(), name: 'Day 1', exercises: [{ id: Date.now() + 1, name: '', targetSets: 3, targetReps: '10-12', notes: '' }] }]);
       setIsBuilderOpen(false);
       setEditingId(null);
       setActiveWorkoutIndex(0);
@@ -361,6 +466,8 @@ function Programs() {
           name: w.name || 'Workout Day',
           exercises: (w.exercises || []).map(ex => ({
             name: ex.name || '',
+            targetSets: parseInt(ex.targetSets) || 3,
+            targetReps: ex.targetReps || '10-12',
             notes: ex.notes || ''
           }))
         })),
@@ -383,7 +490,7 @@ function Programs() {
     setIsBuilderOpen(false);
     setEditingId(null);
     setProgramName('');
-    setWorkouts([{ id: Date.now(), name: 'Day 1', exercises: [{ id: Date.now() + 1, name: '', notes: '' }] }]);
+    setWorkouts([{ id: Date.now(), name: 'Day 1', exercises: [{ id: Date.now() + 1, name: '', targetSets: 3, targetReps: '10-12', notes: '' }] }]);
     setActiveWorkoutIndex(0);
   };
 
@@ -447,14 +554,19 @@ function Programs() {
                 
                 <div className="space-y-2 mb-8">
                   {program.workouts?.flatMap(w => w.exercises || []).slice(0, 3).map((ex, i) => (
-                    <div key={i} className="flex items-center gap-2 text-slate-400 text-xs font-bold uppercase tracking-wide">
-                      <ChevronRight size={12} className="text-indigo-500" />
-                      {ex.name}
+                    <div key={i} className="flex items-center justify-between text-slate-400 text-xs font-bold uppercase tracking-wide">
+                      <div className="flex items-center gap-2 truncate">
+                        <ChevronRight size={12} className="text-indigo-500 shrink-0" />
+                        <span className="truncate">{ex.name}</span>
+                      </div>
+                      <span className="text-[10px] font-black text-indigo-400/80 bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-500/20 shrink-0">
+                        {ex.targetSets || 3} sets {ex.targetReps ? `× ${ex.targetReps}` : ''}
+                      </span>
                     </div>
                   ))}
                   {program.workouts?.flatMap(w => w.exercises || []).length > 3 && (
                     <p className="text-slate-600 text-[10px] font-black italic">
-                      +{program.workouts.flatMap(w => w.exercises || []).length - 3} MORE
+                      +{program.workouts.flatMap(w => w.exercises || []).length - 3} MORE EXERCISES
                     </p>
                   )}
                 </div>
@@ -515,9 +627,34 @@ function Programs() {
               <X size={24} />
             </button>
 
-            <h2 className="text-4xl font-black italic uppercase tracking-tighter mb-6 leading-none">
+            <h2 className="text-4xl font-black italic uppercase tracking-tighter mb-4 leading-none">
               {editingId ? 'Update' : 'Program'} <span className="text-indigo-600">{editingId ? 'Template' : 'Builder'}</span>
             </h2>
+
+            {/* Quick Load Preset Split */}
+            {!editingId && (
+              <div className="mb-6 bg-slate-950 p-4 rounded-2xl border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-indigo-400 text-xs font-black uppercase tracking-wider">
+                  <Zap size={14} /> Quick Load Preset Split:
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => loadPresetTemplate('ppl')}
+                    className="bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 text-[10px] font-black uppercase tracking-widest py-1.5 px-3 rounded-xl transition-all"
+                  >
+                    6-Day PPL Split
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loadPresetTemplate('upperLower')}
+                    className="bg-purple-600/20 hover:bg-purple-600 text-purple-300 hover:text-white border border-purple-500/30 text-[10px] font-black uppercase tracking-widest py-1.5 px-3 rounded-xl transition-all"
+                  >
+                    4-Day Upper/Lower
+                  </button>
+                </div>
+              </div>
+            )}
             
             <div className="space-y-8">
               {/* Program Name */}
@@ -552,7 +689,7 @@ function Programs() {
 
               {/* Active Workout Exercises */}
               {workouts.length > 0 && (
-              <div className="space-y-6"> {/* This div now wraps the exercise list */}
+              <div className="space-y-6">
                 <div className="flex justify-between items-end">
                   <div className="flex-1 max-w-[300px]">
                     <label className="block text-slate-500 text-[10px] font-black uppercase tracking-widest mb-2">Workout Label</label>
@@ -572,14 +709,14 @@ function Programs() {
                   </button>
                 </div>
 
-                <div className="max-h-[40vh] overflow-y-auto pr-2 space-y-3 custom-scrollbar"> {/* This is the scrollable area for exercises */}
+                <div className="max-h-[45vh] overflow-y-auto pr-2 space-y-4 custom-scrollbar">
                   {workouts[activeWorkoutIndex]?.exercises.map((ex, index) => (
-                    <div key={ex.id} className="flex gap-4 items-start bg-slate-950 p-4 rounded-2xl border border-slate-800">
-                      <div className="w-8 h-8 rounded-lg bg-slate-900 flex items-center justify-center text-[10px] font-black italic text-slate-500 border border-slate-800 shrink-0 mt-1">
-                        {index + 1}
-                      </div>
-                      <div className="flex-1 space-y-3">
-                        <div className="flex justify-between items-center gap-4">
+                    <div key={ex.id} className="bg-slate-950 p-5 rounded-2xl border border-slate-800 space-y-4">
+                      <div className="flex justify-between items-center gap-4">
+                        <div className="flex items-center gap-3 flex-1">
+                          <span className="w-7 h-7 rounded-lg bg-slate-900 flex items-center justify-center text-[10px] font-black italic text-slate-500 border border-slate-800 shrink-0">
+                            {index + 1}
+                          </span>
                           <input 
                             list="exercise-library"
                             placeholder="EXERCISE NAME (E.G. BARBELL SQUAT)"
@@ -587,23 +724,68 @@ function Programs() {
                             onChange={(e) => updateExercise(ex.id, 'name', e.target.value)}
                             className="flex-1 bg-transparent border-b border-slate-800 focus:border-indigo-600 outline-none text-white font-bold uppercase text-sm pb-1"
                           />
-                          <div className="flex gap-1 shrink-0">
-                            <button type="button" onClick={() => moveExerciseField(index, 'up')} disabled={index === 0} className="p-1.5 text-slate-600 hover:text-indigo-400 disabled:opacity-20 transition-colors">
-                              <ArrowUp size={14} />
+                        </div>
+                        <div className="flex gap-1 shrink-0">
+                          <button type="button" onClick={() => moveExerciseField(index, 'up')} disabled={index === 0} className="p-1.5 text-slate-600 hover:text-indigo-400 disabled:opacity-20 transition-colors">
+                            <ArrowUp size={14} />
+                          </button>
+                          <button type="button" onClick={() => moveExerciseField(index, 'down')} disabled={index === workouts[activeWorkoutIndex].exercises.length - 1} className="p-1.5 text-slate-600 hover:text-indigo-400 disabled:opacity-20 transition-colors">
+                            <ArrowDown size={14} />
+                          </button>
+                          <button type="button" onClick={() => removeExerciseField(ex.id)} className="p-1.5 text-slate-600 hover:text-rose-500 disabled:opacity-20 transition-colors">
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Configurable Prescribed Sets & Reps Inputs */}
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
+                        {/* Target Sets Stepper */}
+                        <div className="sm:col-span-5 bg-slate-900/60 border border-slate-800/80 rounded-xl p-2.5 flex items-center justify-between">
+                          <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Prescribed Sets:</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => updateExercise(ex.id, 'targetSets', Math.max(1, (parseInt(ex.targetSets) || 3) - 1))}
+                              className="w-6 h-6 rounded-lg bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center text-xs font-bold transition-colors"
+                            >
+                              -
                             </button>
-                            <button type="button" onClick={() => moveExerciseField(index, 'down')} disabled={index === workouts[activeWorkoutIndex].exercises.length - 1} className="p-1.5 text-slate-600 hover:text-indigo-400 disabled:opacity-20 transition-colors">
-                              <ArrowDown size={14} />
-                            </button>
-                            <button type="button" onClick={() => removeExerciseField(ex.id)} className="p-1.5 text-slate-600 hover:text-rose-500 disabled:opacity-20 transition-colors">
-                              <Trash2 size={14} />
+                            <span className="text-xs font-black italic text-indigo-400 w-6 text-center">
+                              {ex.targetSets || 3}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateExercise(ex.id, 'targetSets', Math.min(10, (parseInt(ex.targetSets) || 3) + 1))}
+                              className="w-6 h-6 rounded-lg bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center text-xs font-bold transition-colors"
+                            >
+                              +
                             </button>
                           </div>
                         </div>
+
+                        {/* Target Reps / Target Load */}
+                        <div className="sm:col-span-7 bg-slate-900/60 border border-slate-800/80 rounded-xl px-3 py-2 flex items-center gap-2">
+                          <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider shrink-0">Target Reps:</span>
+                          <input 
+                            type="text"
+                            placeholder="e.g. 8-10, 12, or 5x5"
+                            value={ex.targetReps || ''}
+                            onChange={(e) => updateExercise(ex.id, 'targetReps', e.target.value)}
+                            className="w-full bg-transparent outline-none text-white text-xs font-bold placeholder:text-slate-600"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Coaching Cues / Notes */}
+                      <div className="bg-slate-900/40 border border-slate-800/60 rounded-xl px-3 py-2 flex items-center gap-2">
+                        <span className="text-[10px] font-black uppercase text-slate-500 tracking-wider shrink-0">Notes:</span>
                         <input 
-                          placeholder="PRESCRIBED SETS OR REPS"
-                          value={ex.notes}
+                          type="text"
+                          placeholder="Coaching cues (e.g. Rest 90s, pause at bottom)"
+                          value={ex.notes || ''}
                           onChange={(e) => updateExercise(ex.id, 'notes', e.target.value)}
-                          className="w-full bg-transparent outline-none text-slate-500 text-[11px] font-medium"
+                          className="w-full bg-transparent outline-none text-slate-400 text-xs font-medium placeholder:text-slate-600"
                         />
                       </div>
                     </div>

@@ -4,7 +4,7 @@ import Sidebar from '../components/layout/Sidebar';
 import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../firebase/config';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, getDoc } from 'firebase/firestore';
 import { 
   Trophy, 
   Award, 
@@ -45,6 +45,8 @@ export default function ClientPortal() {
   const [records, setRecords] = useState([]);
   const [firestoreSessions, setFirestoreSessions] = useState([]);
   const [activeAssignment, setActiveAssignment] = useState(null);
+  const [assignedProgram, setAssignedProgram] = useState(null);
+  const [selectedSessionPlan, setSelectedSessionPlan] = useState(null);
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'prs' | 'history' | 'schedule'
   const [selectedCertPR, setSelectedCertPR] = useState(null);
   const [videoModalUrl, setVideoModalUrl] = useState(null);
@@ -149,6 +151,27 @@ export default function ClientPortal() {
     }, (err) => console.warn('Assignment snapshot error in portal:', err));
     return () => unsub();
   }, [currentUser, selectedClientId]);
+
+  // Fetch program details for active assignment
+  useEffect(() => {
+    const fetchProgramDetails = async () => {
+      if (!activeAssignment?.programId) {
+        setAssignedProgram(null);
+        return;
+      }
+      try {
+        const progDoc = await getDoc(doc(db, 'programs', activeAssignment.programId));
+        if (progDoc.exists()) {
+          setAssignedProgram({ id: progDoc.id, ...progDoc.data() });
+        } else {
+          setAssignedProgram(null);
+        }
+      } catch (err) {
+        console.warn('Error fetching assigned program in portal:', err);
+      }
+    };
+    fetchProgramDetails();
+  }, [activeAssignment?.programId]);
 
   // Clients connected directly to live Firestore
   const allClients = useMemo(() => {
@@ -319,20 +342,37 @@ export default function ClientPortal() {
 
   // Dynamic upcoming schedule from active assignment or program
   const upcomingSchedule = useMemo(() => {
+    if (assignedProgram && Array.isArray(assignedProgram.workouts) && assignedProgram.workouts.length > 0) {
+      return assignedProgram.workouts.map((w, idx) => ({
+        day: `Day ${idx + 1}`,
+        title: w.name || `Workout Block ${idx + 1}`,
+        time: `${(w.exercises || []).length} Exercises Prescribed`,
+        workout: w,
+        programName: assignedProgram.name
+      }));
+    }
     if (activeAssignment && Array.isArray(activeAssignment.programWorkouts) && activeAssignment.programWorkouts.length > 0) {
       return activeAssignment.programWorkouts.map((w, idx) => ({
         day: `Day ${idx + 1}`,
         title: w.name || `Workout Block ${idx + 1}`,
-        time: `${(w.exercises || []).length} Exercises Assigned`
+        time: `${(w.exercises || []).length} Exercises Prescribed`,
+        workout: w,
+        programName: activeAssignment.programName
       }));
     }
     if (activeAssignment) {
       return [
-        { day: 'Active Plan', title: activeAssignment.programName || 'Custom Athletic Program', time: 'Assigned Program' }
+        { 
+          day: 'Active Plan', 
+          title: activeAssignment.programName || 'Custom Athletic Program', 
+          time: 'Assigned Program',
+          workout: null,
+          programName: activeAssignment.programName
+        }
       ];
     }
     return [];
-  }, [activeAssignment]);
+  }, [activeAssignment, assignedProgram]);
 
   // Filter PR records for active client
   const clientPRs = activeClient
