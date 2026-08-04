@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Sidebar from '../components/layout/Sidebar';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { db } from '../firebase/config';
+import { useAuth } from '../context/AuthContext';
 import { 
   Plus, 
   Search, 
@@ -25,141 +28,7 @@ import {
 } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
-// Initial Mock Records Data
-const INITIAL_RECORDS = [
-  {
-    id: 'rec-1',
-    clientName: 'Marcus Vance',
-    clientId: 'client-1',
-    exercise: 'Conventional Deadlift',
-    category: 'Powerlifting',
-    weight: 265,
-    unit: 'kg',
-    reps: 1,
-    date: '2026-07-28',
-    notes: 'Smooth lockout, sharp form. Belted + straps.',
-    videoUrl: 'https://youtube.com',
-    isAllTimePR: true
-  },
-  {
-    id: 'rec-2',
-    clientName: 'Marcus Vance',
-    clientId: 'client-1',
-    exercise: 'Back Squat',
-    category: 'Powerlifting',
-    weight: 220,
-    unit: 'kg',
-    reps: 1,
-    date: '2026-07-15',
-    notes: 'Hit parallel with ease. RPE 9.',
-    videoUrl: 'https://youtube.com',
-    isAllTimePR: true
-  },
-  {
-    id: 'rec-3',
-    clientName: 'Sarah Jenkins',
-    clientId: 'client-2',
-    exercise: 'Clean & Jerk',
-    category: 'Olympic Weightlifting',
-    weight: 105,
-    unit: 'kg',
-    reps: 1,
-    date: '2026-07-20',
-    notes: 'Solid catch depth, fast split jerk lockout.',
-    videoUrl: 'https://instagram.com',
-    isAllTimePR: true
-  },
-  {
-    id: 'rec-4',
-    clientName: 'Sarah Jenkins',
-    clientId: 'client-2',
-    exercise: 'Snatch',
-    category: 'Olympic Weightlifting',
-    weight: 85,
-    unit: 'kg',
-    reps: 1,
-    date: '2026-07-10',
-    notes: 'New state competition record!',
-    videoUrl: '',
-    isAllTimePR: true
-  },
-  {
-    id: 'rec-5',
-    clientName: 'Elena Rostova',
-    clientId: 'client-3',
-    exercise: 'Bench Press',
-    category: 'Powerlifting',
-    weight: 92.5,
-    unit: 'kg',
-    reps: 1,
-    date: '2026-07-25',
-    notes: 'Paused press, clean command lockout.',
-    videoUrl: '',
-    isAllTimePR: true
-  },
-  {
-    id: 'rec-6',
-    clientName: 'Coach (Self)',
-    clientId: 'coach',
-    exercise: 'Bench Press',
-    category: 'Powerlifting',
-    weight: 150,
-    unit: 'kg',
-    reps: 1,
-    date: '2026-07-02',
-    notes: 'Strict touch and go.',
-    videoUrl: '',
-    isAllTimePR: true
-  },
-  {
-    id: 'rec-7',
-    clientName: 'David Chen',
-    clientId: 'client-4',
-    exercise: 'Overhead Press',
-    category: 'Strength',
-    weight: 95,
-    unit: 'kg',
-    reps: 2,
-    date: '2026-07-18',
-    notes: 'Strict standing press, zero leg dip.',
-    videoUrl: '',
-    isAllTimePR: true
-  },
-  {
-    id: 'rec-8',
-    clientName: 'Marcus Vance',
-    clientId: 'client-1',
-    exercise: 'Bench Press',
-    category: 'Powerlifting',
-    weight: 145,
-    unit: 'kg',
-    reps: 2,
-    date: '2026-06-12',
-    notes: 'Strong double.',
-    videoUrl: '',
-    isAllTimePR: false
-  }
-];
-
-const performanceData = [
-  { day: 'Mon', intensity: 65, recovery: 45 },
-  { day: 'Tue', intensity: 72, recovery: 52 },
-  { day: 'Wed', intensity: 58, recovery: 48 },
-  { day: 'Thu', intensity: 78, recovery: 61 },
-  { day: 'Fri', intensity: 85, recovery: 55 },
-  { day: 'Sat', intensity: 42, recovery: 72 },
-  { day: 'Sun', intensity: 35, recovery: 68 },
-];
-
 const categoriesList = ['All Disciplines', 'Powerlifting', 'Olympic Weightlifting', 'Strength', 'Bodybuilding', 'CrossFit'];
-const clientOptions = [
-  { id: 'all', name: 'All Clients' },
-  { id: 'coach', name: 'Coach (Self)' },
-  { id: 'client-1', name: 'Marcus Vance' },
-  { id: 'client-2', name: 'Sarah Jenkins' },
-  { id: 'client-3', name: 'Elena Rostova' },
-  { id: 'client-4', name: 'David Chen' }
-];
 
 // 1RM Calculation Helpers
 const calculateEpley = (w, r) => (r === 1 ? w : w * (1 + r / 30));
@@ -221,15 +90,67 @@ const getEmbedUrl = (url) => {
 };
 
 function Records() {
+  const { currentUser } = useAuth();
   const [activeTab, setActiveTab] = useState('records'); // 'records' | 'calculator' | 'analytics'
   const [records, setRecords] = useState(() => {
     try {
       const saved = localStorage.getItem('lakas_records');
-      return saved ? JSON.parse(saved) : INITIAL_RECORDS;
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      // Clean out any legacy mock data starting with 'rec-'
+      return Array.isArray(parsed) ? parsed.filter(r => !r.id?.startsWith('rec-')) : [];
     } catch (e) {
-      return INITIAL_RECORDS;
+      return [];
     }
   });
+
+  // Dynamic Firestore Clients
+  const [firestoreClients, setFirestoreClients] = useState([]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const q = query(
+      collection(db, 'clients'),
+      where('coachId', '==', currentUser.uid)
+    );
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const list = snapshot.docs.map(d => ({
+        id: d.id,
+        name: d.data().name || 'Unnamed Athlete'
+      }));
+      setFirestoreClients(list);
+    }, (err) => console.error("Error fetching clients in Records:", err));
+
+    return () => unsubscribe();
+  }, [currentUser]);
+
+  const clientOptions = useMemo(() => {
+    const base = [
+      { id: 'all', name: 'All Athletes' },
+      { id: 'coach', name: 'Coach (Self)' }
+    ];
+    return [...base, ...firestoreClients];
+  }, [firestoreClients]);
+
+  // Dynamic Performance Trends Data computed from actual logged records
+  const performanceData = useMemo(() => {
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return days.map((day, idx) => {
+      const dayRecords = records.filter(r => {
+        if (!r.date) return false;
+        const d = new Date(r.date);
+        const dayIndex = (d.getDay() + 6) % 7; // Monday = 0
+        return dayIndex === idx;
+      });
+      const totalWeight = dayRecords.reduce((sum, r) => sum + (parseFloat(r.weight) || 0), 0);
+      const count = dayRecords.length;
+      return {
+        day,
+        intensity: count > 0 ? Math.min(100, Math.round((totalWeight / count) / 2)) : 0,
+        recovery: count > 0 ? Math.max(20, Math.min(100, 100 - (count * 10))) : 0
+      };
+    });
+  }, [records]);
 
   // Filter & Search states
   const [searchQuery, setSearchQuery] = useState('');
@@ -252,11 +173,11 @@ function Records() {
   // Relative Strength Coefficient Calculator State
   const [coeffBodyWeight, setCoeffBodyWeight] = useState(83);
   const [coeffGender, setCoeffGender] = useState('male');
-  const [coeffSquat, setCoeffSquat] = useState(220);
-  const [coeffBench, setCoeffBench] = useState(145);
-  const [coeffDeadlift, setCoeffDeadlift] = useState(265);
-  const [coeffSnatch, setCoeffSnatch] = useState(85);
-  const [coeffCleanJerk, setCoeffCleanJerk] = useState(105);
+  const [coeffSquat, setCoeffSquat] = useState(0);
+  const [coeffBench, setCoeffBench] = useState(0);
+  const [coeffDeadlift, setCoeffDeadlift] = useState(0);
+  const [coeffSnatch, setCoeffSnatch] = useState(0);
+  const [coeffCleanJerk, setCoeffCleanJerk] = useState(0);
 
   // PR Progression Chart State
   const [progressionExercise, setProgressionExercise] = useState('Back Squat');
@@ -267,11 +188,11 @@ function Records() {
 
   // New/Edit Record Form State
   const [formData, setFormData] = useState({
-    clientId: 'client-1',
-    clientName: 'Marcus Vance',
-    exercise: 'Back Squat',
+    clientId: 'coach',
+    clientName: 'Coach (Self)',
+    exercise: '',
     category: 'Powerlifting',
-    weight: 100,
+    weight: '',
     unit: 'kg',
     reps: 1,
     date: new Date().toISOString().split('T')[0],
@@ -299,8 +220,8 @@ function Records() {
   const filteredRecords = useMemo(() => {
     return records.filter(r => {
       const matchesSearch = 
-        r.exercise.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.clientName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (r.exercise || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (r.clientName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
         (r.notes && r.notes.toLowerCase().includes(searchQuery.toLowerCase()));
       
       const matchesClient = selectedClientFilter === 'all' || r.clientId === selectedClientFilter;
@@ -313,7 +234,7 @@ function Records() {
   // PR Progression Chart Data
   const progressionData = useMemo(() => {
     const filtered = records.filter(r => {
-      const matchExercise = r.exercise.toLowerCase().includes(progressionExercise.toLowerCase());
+      const matchExercise = (r.exercise || '').toLowerCase().includes(progressionExercise.toLowerCase());
       const matchAthlete = progressionAthlete === 'all' || r.clientId === progressionAthlete;
       return matchExercise && matchAthlete;
     });
@@ -347,11 +268,11 @@ function Records() {
   const handleOpenLogModal = () => {
     setEditingRecord(null);
     setFormData({
-      clientId: 'client-1',
-      clientName: 'Marcus Vance',
-      exercise: 'Back Squat',
+      clientId: clientOptions[1]?.id || 'coach',
+      clientName: clientOptions[1]?.name || 'Coach (Self)',
+      exercise: '',
       category: 'Powerlifting',
-      weight: 100,
+      weight: '',
       unit: 'kg',
       reps: 1,
       date: new Date().toISOString().split('T')[0],
@@ -685,7 +606,21 @@ function Records() {
               </div>
 
               {/* Records List / Grid */}
-              {filteredRecords.length === 0 ? (
+              {records.length === 0 ? (
+                <div className="bg-slate-900/30 border border-slate-800/50 rounded-3xl p-12 text-center space-y-3">
+                  <Award className="w-12 h-12 text-slate-600 mx-auto" />
+                  <h3 className="text-lg font-bold text-slate-300">No PR Records Logged Yet</h3>
+                  <p className="text-slate-500 text-xs max-w-sm mx-auto">
+                    Start building your performance database by manually logging benchmark lifts and athlete milestones.
+                  </p>
+                  <button
+                    onClick={handleOpenLogModal}
+                    className="inline-flex items-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs uppercase tracking-wider py-2.5 px-5 rounded-xl shadow-lg shadow-purple-600/30 transition-all active:scale-95 mt-2"
+                  >
+                    <Plus className="w-4 h-4" /> Log First PR Record
+                  </button>
+                </div>
+              ) : filteredRecords.length === 0 ? (
                 <div className="bg-slate-900/30 border border-slate-800/50 rounded-3xl p-12 text-center">
                   <Award className="w-12 h-12 text-slate-600 mx-auto mb-3" />
                   <h3 className="text-lg font-bold text-slate-300">No records found</h3>
@@ -1090,24 +1025,30 @@ function Records() {
               {/* Stats Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="bg-slate-900/30 border border-slate-800/50 p-6 rounded-2xl backdrop-blur-sm">
-                  <p className="text-slate-500 text-[9px] font-black uppercase tracking-wider mb-2">Total Sessions</p>
-                  <h3 className="text-4xl font-black italic text-white">247</h3>
-                  <p className="text-emerald-400 text-[10px] font-bold mt-2">+5 This Month</p>
-                </div>
-                <div className="bg-slate-900/30 border border-slate-800/50 p-6 rounded-2xl backdrop-blur-sm">
-                  <p className="text-slate-500 text-[9px] font-black uppercase tracking-wider mb-2">Personal Records</p>
+                  <p className="text-slate-500 text-[9px] font-black uppercase tracking-wider mb-2">Total PR Entries</p>
                   <h3 className="text-4xl font-black italic text-white">{records.length}</h3>
-                  <p className="text-emerald-400 text-[10px] font-bold mt-2">+3 New Lifts</p>
+                  <p className="text-purple-400 text-[10px] font-bold mt-2">Logged Benchmarks</p>
                 </div>
                 <div className="bg-slate-900/30 border border-slate-800/50 p-6 rounded-2xl backdrop-blur-sm">
-                  <p className="text-slate-500 text-[9px] font-black uppercase tracking-wider mb-2">Average Volume</p>
-                  <h3 className="text-4xl font-black italic text-white">24.5K</h3>
-                  <p className="text-emerald-400 text-[10px] font-bold mt-2">Per Session (kg)</p>
+                  <p className="text-slate-500 text-[9px] font-black uppercase tracking-wider mb-2">Total Lift Volume</p>
+                  <h3 className="text-4xl font-black italic text-white">
+                    {records.length > 0 ? (records.reduce((acc, r) => acc + (parseFloat(r.weight) || 0) * (parseFloat(r.reps) || 1), 0)).toLocaleString() : '0'} kg
+                  </h3>
+                  <p className="text-emerald-400 text-[10px] font-bold mt-2">Cumulative Volume</p>
                 </div>
                 <div className="bg-slate-900/30 border border-slate-800/50 p-6 rounded-2xl backdrop-blur-sm">
-                  <p className="text-slate-500 text-[9px] font-black uppercase tracking-wider mb-2">Current Streak</p>
-                  <h3 className="text-4xl font-black italic text-white">18</h3>
-                  <p className="text-orange-400 text-[10px] font-bold mt-2">Days Active 🔥</p>
+                  <p className="text-slate-500 text-[9px] font-black uppercase tracking-wider mb-2">Average Lift Load</p>
+                  <h3 className="text-4xl font-black italic text-white">
+                    {records.length > 0 ? Math.round(records.reduce((acc, r) => acc + (parseFloat(r.weight) || 0), 0) / records.length) : '0'} kg
+                  </h3>
+                  <p className="text-cyan-400 text-[10px] font-bold mt-2">Per Milestone</p>
+                </div>
+                <div className="bg-slate-900/30 border border-slate-800/50 p-6 rounded-2xl backdrop-blur-sm">
+                  <p className="text-slate-500 text-[9px] font-black uppercase tracking-wider mb-2">Active PR Days</p>
+                  <h3 className="text-4xl font-black italic text-white">
+                    {new Set(records.map(r => r.date).filter(Boolean)).size}
+                  </h3>
+                  <p className="text-orange-400 text-[10px] font-bold mt-2">Unique Training Days 🔥</p>
                 </div>
               </div>
 
