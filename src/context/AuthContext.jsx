@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { auth, db } from '../firebase/config';
 import { onAuthStateChanged, signOut, signInAnonymously } from 'firebase/auth';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
 
 const AuthContext = createContext();
 
@@ -61,19 +61,25 @@ export const AuthProvider = ({ children }) => {
         let userDisplayName = user.displayName || 'User';
 
         try {
-          const qUser = query(collection(db, 'users'), where('uid', '==', user.uid));
-          const userSnap = await getDocs(qUser);
-          if (!userSnap.empty) {
-            const data = userSnap.docs[0].data();
+          const uDoc = await getDoc(doc(db, 'users', user.uid));
+          if (uDoc.exists()) {
+            const data = uDoc.data();
             if (data.role) userRole = data.role;
             if (data.fullName) userDisplayName = data.fullName;
           } else {
-            const qClient = query(collection(db, 'clients'), where('uid', '==', user.uid));
-            const clientSnap = await getDocs(qClient);
-            if (!clientSnap.empty) {
+            const cDoc = await getDoc(doc(db, 'clients', user.uid));
+            if (cDoc.exists()) {
               userRole = 'client';
-              const clientData = clientSnap.docs[0].data();
+              const clientData = cDoc.data();
               if (clientData.name) userDisplayName = clientData.name;
+            } else {
+              const qUser = query(collection(db, 'users'), where('uid', '==', user.uid));
+              const userSnap = await getDocs(qUser);
+              if (!userSnap.empty) {
+                const data = userSnap.docs[0].data();
+                if (data.role) userRole = data.role;
+                if (data.fullName) userDisplayName = data.fullName;
+              }
             }
           }
         } catch (err) {

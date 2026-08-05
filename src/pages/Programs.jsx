@@ -4,6 +4,7 @@ import { ScrollText, Plus, Trash2, Save, ChevronRight, Dumbbell, X, ArrowUp, Arr
 import { db } from '../firebase/config';
 import { collection, addDoc, query, where, onSnapshot, serverTimestamp, deleteDoc, doc, orderBy, updateDoc, getDoc, getDocs } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
+import { subscribeToCoachClients } from '../utils/clientUtils';
 
 const EXERCISE_LIBRARY = [
   "Barbell Squat", "Goblet Squat", "Front Squat", "Leg Press", "Leg Extension", "Leg Curl",
@@ -149,22 +150,10 @@ function Programs() {
 
   useEffect(() => {
     if (!currentUser) return;
-    const isDemoCoach = currentUser.isDemo || currentUser.uid === 'demo-coach-123' || currentUser.email === 'coach@lakasfit.com';
-
-    const unsubscribe = onSnapshot(collection(db, 'clients'), (snapshot) => {
-      const allDocs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      const clientList = allDocs.filter(c => {
-        if (c.coachId && c.coachId === currentUser.uid) return true;
-        if (currentUser.email && c.coachEmail && c.coachEmail === currentUser.email) return true;
-        if (isDemoCoach && (c.coachId === 'demo-coach-123' || c.coachEmail === 'coach@lakasfit.com')) return true;
-        return false;
-      });
-      setClients(clientList);
-    }, (err) => {
-      console.warn("Clients snapshot error in Programs:", err);
+    const unsub = subscribeToCoachClients(currentUser, (list) => {
+      setClients(list);
     });
-
-    return () => unsubscribe();
+    return () => unsub();
   }, [currentUser]);
 
   const openBuilderForEdit = (program) => {

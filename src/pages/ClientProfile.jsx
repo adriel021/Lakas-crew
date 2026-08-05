@@ -185,8 +185,14 @@ function ClientProfile() {
     const fetchClient = async () => {
       if (!currentUser || !clientId) return;
       try {
-        const docRef = doc(db, 'clients', clientId);
-        const docSnap = await getDoc(docRef);
+        let docSnap = await getDoc(doc(db, 'clients', clientId));
+        if (!docSnap.exists()) {
+          docSnap = await getDoc(doc(db, 'athletes', clientId));
+        }
+        if (!docSnap.exists()) {
+          docSnap = await getDoc(doc(db, 'users', clientId));
+        }
+
         if (docSnap.exists()) {
           const data = docSnap.data();
           setClient(data);

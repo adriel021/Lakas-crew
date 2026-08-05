@@ -5,6 +5,7 @@ import { Calendar, Clock, User, ChevronRight, CheckCircle2, AlertCircle, Trash2,
 import { db } from '../firebase/config';
 import { collection, query, where, onSnapshot, orderBy, deleteDoc, doc } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
+import { subscribeToCoachClients } from '../utils/clientUtils';
 
 function Schedule() {
   const { currentUser } = useAuth();
@@ -20,22 +21,12 @@ function Schedule() {
     if (!currentUser) return;
 
     // 1. Fetch Clients to map names to assignments
-    const isDemoCoach = currentUser.isDemo || currentUser.uid === 'demo-coach-123' || currentUser.email === 'coach@lakasfit.com';
-    const unsubscribeClients = onSnapshot(collection(db, 'clients'), (snapshot) => {
+    const unsubscribeClients = subscribeToCoachClients(currentUser, (clientList) => {
       const clientMap = {};
-      snapshot.docs.forEach(doc => {
-        const data = doc.data();
-        if (
-          data.coachId === currentUser.uid ||
-          (currentUser.email && data.coachEmail === currentUser.email) ||
-          (isDemoCoach && (data.coachId === 'demo-coach-123' || data.coachEmail === 'coach@lakasfit.com'))
-        ) {
-          clientMap[doc.id] = data;
-        }
+      clientList.forEach(c => {
+        clientMap[c.id] = c;
       });
       setClients(clientMap);
-    }, (err) => {
-      console.warn("Clients snapshot error:", err);
     });
 
     // 2. Fetch active/upcoming assignments (filter & sort client-side to avoid composite index errors)

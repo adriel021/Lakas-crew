@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
 import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
+import { subscribeToCoachClients } from '../utils/clientUtils';
 import { db } from '../firebase/config';
 import { collection, query, where, onSnapshot, doc, getDoc } from 'firebase/firestore';
 import { 
@@ -120,13 +121,8 @@ export default function ClientPortal() {
       });
       return () => unsubscribe();
     } else {
-      const q = query(
-        collection(db, 'clients'),
-        where('coachId', '==', currentUser.uid)
-      );
-      const unsubscribe = onSnapshot(q, (snapshot) => {
-        const list = snapshot.docs.map(d => {
-          const data = d.data();
+      const unsubscribe = subscribeToCoachClients(currentUser, (rawList) => {
+        const list = rawList.map(data => {
           let formattedDate = 'Active';
           if (data.joinedDate) {
             formattedDate = data.joinedDate;
@@ -134,8 +130,8 @@ export default function ClientPortal() {
             formattedDate = new Date(data.createdAt.seconds * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
           }
           return {
-            id: d.id,
-            name: data.name || 'Unnamed Athlete',
+            id: data.id,
+            name: data.name || data.fullName || 'Unnamed Athlete',
             category: data.tags?.[0] || 'Strength & Conditioning',
             avatar: data.avatar || data.photoUrl || null,
             joinedDate: formattedDate,
@@ -160,8 +156,6 @@ export default function ClientPortal() {
         } else {
           setSelectedClientId('all');
         }
-      }, (err) => {
-        console.warn('Firestore clients error in ClientPortal:', err);
       });
       return () => unsubscribe();
     }

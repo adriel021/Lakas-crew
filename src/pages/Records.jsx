@@ -3,6 +3,7 @@ import Sidebar from '../components/layout/Sidebar';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { useAuth } from '../context/AuthContext';
+import { subscribeToCoachClients } from '../utils/clientUtils';
 import { 
   Plus, 
   Search, 
@@ -109,17 +110,12 @@ function Records() {
 
   useEffect(() => {
     if (!currentUser) return;
-    const q = query(
-      collection(db, 'clients'),
-      where('coachId', '==', currentUser.uid)
-    );
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(d => ({
+    const unsubscribe = subscribeToCoachClients(currentUser, (list) => {
+      setFirestoreClients(list.map(d => ({
         id: d.id,
-        name: d.data().name || 'Unnamed Athlete'
-      }));
-      setFirestoreClients(list);
-    }, (err) => console.error("Error fetching clients in Records:", err));
+        name: d.name || d.fullName || 'Unnamed Athlete'
+      })));
+    });
 
     return () => unsubscribe();
   }, [currentUser]);

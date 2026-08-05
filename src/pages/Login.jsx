@@ -11,6 +11,7 @@ import { doc, setDoc, getDoc, collection, query, where, getDocs, onSnapshot } fr
 import { useNavigate } from 'react-router-dom';
 import LakasLogo from '../components/brand/LakasLogo.jsx';
 import { useAuth } from '../context/AuthContext';
+import { saveClientToLocal } from '../utils/clientUtils';
 import { User, Mail, Lock, ShieldCheck, Dumbbell, Sparkles, AlertCircle, ArrowRight } from 'lucide-react';
 
 function Login() {
@@ -29,8 +30,26 @@ function Login() {
   const [role, setRole] = useState('coach'); // 'coach' or 'client'
 
   // Coach Assignment States
-  const [coachesList, setCoachesList] = useState([]);
-  const [selectedCoachId, setSelectedCoachId] = useState('');
+  const [coachesList, setCoachesList] = useState(() => {
+    try {
+      const local = JSON.parse(localStorage.getItem('lakas_coaches') || '[]');
+      if (!local.some(c => c.id === 'demo-coach-123')) {
+        local.push({
+          id: 'demo-coach-123',
+          name: 'Demo Coach (Head Coach)',
+          email: 'coach@lakasfit.com'
+        });
+      }
+      return local;
+    } catch (e) {
+      return [{
+        id: 'demo-coach-123',
+        name: 'Demo Coach (Head Coach)',
+        email: 'coach@lakasfit.com'
+      }];
+    }
+  });
+  const [selectedCoachId, setSelectedCoachId] = useState(() => coachesList[0]?.id || 'demo-coach-123');
 
   useEffect(() => {
     if (currentUser) {
@@ -43,12 +62,12 @@ function Login() {
     const unsub = onSnapshot(collection(db, 'users'), (snap) => {
       const firestoreCoaches = snap.docs
         .filter(d => {
-          const r = (d.data().role || '').toLowerCase();
-          return r === 'coach' || r === 'head_coach';
+          const r = (d.data().role || d.data().userRole || '').toLowerCase();
+          return r.includes('coach') || d.data().isCoach === true;
         })
         .map(d => ({
           id: d.id,
-          name: d.data().fullName || d.data().displayName || d.data().email || 'Coach',
+          name: d.data().fullName || d.data().displayName || d.data().name || d.data().email || 'Coach',
           email: d.data().email || ''
         }));
 
@@ -59,12 +78,29 @@ function Login() {
         localCoaches = [];
       }
 
-      const combined = [...firestoreCoaches];
+      // Merge & prioritize registered/local coaches at the top of the list
+      const combined = [];
       localCoaches.forEach(lc => {
-        if (!combined.some(c => c.id === lc.id || (lc.email && c.email === lc.email))) {
+        if (!combined.some(c => c.id === lc.id || (lc.email && c.email.toLowerCase() === lc.email.toLowerCase()))) {
           combined.push(lc);
         }
       });
+      firestoreCoaches.forEach(fc => {
+        if (!combined.some(c => c.id === fc.id || (fc.email && c.email.toLowerCase() === fc.email.toLowerCase()))) {
+          combined.push(fc);
+        }
+      });
+
+      // Include currentUser if they are a coach
+      if (currentUser && (currentUser.role || '').toLowerCase().includes('coach')) {
+        if (!combined.some(c => c.id === currentUser.uid || (currentUser.email && c.email.toLowerCase() === currentUser.email.toLowerCase()))) {
+          combined.unshift({
+            id: currentUser.uid,
+            name: currentUser.displayName || currentUser.fullName || currentUser.email || 'Coach',
+            email: currentUser.email || ''
+          });
+        }
+      }
 
       if (!combined.some(c => c.id === 'demo-coach-123')) {
         combined.push({
@@ -95,7 +131,7 @@ function Login() {
     });
 
     return () => unsub();
-  }, []);
+  }, [currentUser]);
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
@@ -148,9 +184,12 @@ function Login() {
             await setDoc(doc(db, 'users', res.user.uid), {
               uid: res.user.uid,
               fullName: fullName.trim(),
+              displayName: fullName.trim(),
+              name: fullName.trim(),
               email: email,
               role: role,
               coachId: role === 'client' ? chosenCoach.id : null,
+              assignedCoachId: role === 'client' ? chosenCoach.id : null,
               coachName: role === 'client' ? chosenCoach.name : null,
               coachEmail: role === 'client' ? chosenCoach.email : null,
               createdAt: new Date().toISOString()
@@ -176,28 +215,34 @@ function Login() {
             }
           }
 
-          // 2. If Athlete, create document in 'clients' collection so assigned coach sees them immediately
+          // 2. If Athlete, create document in 'clients' and 'athletes' collections
           if (role === 'client') {
+            const athleteClientObj = {
+              id: res.user.uid,
+              uid: res.user.uid,
+              name: fullName.trim(),
+              email: email,
+              coachId: chosenCoach.id,
+              assignedCoachId: chosenCoach.id,
+              coachName: chosenCoach.name,
+              coachEmail: chosenCoach.email,
+              status: 'active',
+              createdAt: new Date().toISOString(),
+              joinedDate: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+              unitPreference: 'kg',
+              initialWeight: 0,
+              goalWeight: 0,
+              height: 0
+            };
+
             try {
-              await setDoc(doc(db, 'clients', res.user.uid), {
-                id: res.user.uid,
-                uid: res.user.uid,
-                name: fullName.trim(),
-                email: email,
-                coachId: chosenCoach.id,
-                coachName: chosenCoach.name,
-                coachEmail: chosenCoach.email,
-                status: 'active',
-                createdAt: new Date().toISOString(),
-                joinedDate: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-                unitPreference: 'kg',
-                initialWeight: 0,
-                goalWeight: 0,
-                height: 0
-              }, { merge: true });
+              await setDoc(doc(db, 'clients', res.user.uid), athleteClientObj, { merge: true });
+              await setDoc(doc(db, 'athletes', res.user.uid), athleteClientObj, { merge: true });
             } catch (clientDocErr) {
-              console.warn('Firestore client doc creation notice:', clientDocErr);
+              console.warn('Firestore client/athlete doc creation notice:', clientDocErr);
             }
+
+            saveClientToLocal(athleteClientObj);
           }
 
           if (setCurrentUser) {
@@ -273,29 +318,54 @@ function Login() {
 
         // Store user role and assigned coach in Firestore if new user
         try {
+          const userObjName = result.user.displayName || 'Coach User';
           await setDoc(doc(db, 'users', result.user.uid), {
             uid: result.user.uid,
-            fullName: result.user.displayName || 'Athlete User',
+            fullName: userObjName,
+            displayName: userObjName,
+            name: userObjName,
             email: result.user.email,
             role: role || 'coach',
             coachId: role === 'client' ? chosenCoach.id : null,
+            assignedCoachId: role === 'client' ? chosenCoach.id : null,
             coachName: role === 'client' ? chosenCoach.name : null,
+            coachEmail: role === 'client' ? chosenCoach.email : null,
             lastLogin: new Date().toISOString()
           }, { merge: true });
 
+          if (role === 'coach') {
+            try {
+              const existing = JSON.parse(localStorage.getItem('lakas_coaches') || '[]');
+              if (!existing.some(c => c.id === result.user.uid || (result.user.email && c.email === result.user.email))) {
+                existing.unshift({
+                  id: result.user.uid,
+                  name: userObjName,
+                  email: result.user.email
+                });
+                localStorage.setItem('lakas_coaches', JSON.stringify(existing));
+              }
+            } catch (e) {
+              console.warn('LocalStorage google coach save notice:', e);
+            }
+          }
+
           if (role === 'client') {
-            await setDoc(doc(db, 'clients', result.user.uid), {
+            const googleAthleteObj = {
               id: result.user.uid,
               uid: result.user.uid,
               name: result.user.displayName || 'Athlete User',
               email: result.user.email,
               coachId: chosenCoach.id,
+              assignedCoachId: chosenCoach.id,
               coachName: chosenCoach.name,
+              coachEmail: chosenCoach.email,
               status: 'active',
               createdAt: new Date().toISOString(),
               joinedDate: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
               unitPreference: 'kg'
-            }, { merge: true });
+            };
+            await setDoc(doc(db, 'clients', result.user.uid), googleAthleteObj, { merge: true });
+            await setDoc(doc(db, 'athletes', result.user.uid), googleAthleteObj, { merge: true });
           }
         } catch (dbErr) {
           console.warn('Google user doc save notice:', dbErr);

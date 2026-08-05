@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../firebase/config';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { subscribeToCoachClients } from '../utils/clientUtils';
 import Sidebar from '../components/layout/Sidebar';
 import { 
   BarChart3, 
@@ -70,11 +71,9 @@ export default function Analytics() {
   // Listen to Firestore Clients
   useEffect(() => {
     if (!currentUser) return;
-    const q = query(collection(db, 'clients'), where('coachId', '==', currentUser.uid));
-    const unsub = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const unsub = subscribeToCoachClients(currentUser, (list) => {
       setClients(list);
-    }, (err) => console.warn('Clients listener error:', err));
+    });
     return () => unsub();
   }, [currentUser]);
 

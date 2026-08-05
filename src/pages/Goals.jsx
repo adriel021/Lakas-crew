@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { subscribeToCoachClients } from '../utils/clientUtils';
 import { db } from '../firebase/config';
 import { 
   collection, 
@@ -115,15 +116,9 @@ export default function Goals() {
   // Listen for Athletes from Firestore
   useEffect(() => {
     if (!currentUser) return;
-    const qAthletes = query(
-      collection(db, 'clients'),
-      where('coachId', '==', currentUser.uid)
-    );
-
-    const unsubAthletes = onSnapshot(qAthletes, (snapshot) => {
-      const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const unsubAthletes = subscribeToCoachClients(currentUser, (list) => {
       setAthletes(list);
-    }, (err) => console.warn('Athletes listener error:', err));
+    });
 
     return () => unsubAthletes();
   }, [currentUser]);

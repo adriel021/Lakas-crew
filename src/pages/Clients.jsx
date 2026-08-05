@@ -4,6 +4,7 @@ import { db } from '../firebase/config';
 import { collection, addDoc, serverTimestamp, query, where, onSnapshot, orderBy, doc, updateDoc, deleteDoc, getDocs } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
+import { subscribeToCoachClients, saveClientToLocal } from '../utils/clientUtils';
 import { 
   Users, 
   Search, 
@@ -124,25 +125,11 @@ function Clients() {
 
   useEffect(() => {
     if (!currentUser) return;
-    const isDemoCoach = currentUser.isDemo || currentUser.uid === 'demo-coach-123' || currentUser.email === 'coach@lakasfit.com';
-
-    const unsubscribe = onSnapshot(collection(db, 'clients'), (snapshot) => {
-      const allDocs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      const clientList = allDocs.filter(c => {
-        if (c.coachId && c.coachId === currentUser.uid) return true;
-        if (currentUser.email && c.coachEmail && c.coachEmail === currentUser.email) return true;
-        if (isDemoCoach && (c.coachId === 'demo-coach-123' || c.coachEmail === 'coach@lakasfit.com')) return true;
-        return false;
-      });
-
-      clientList.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-      setClients(clientList);
-      setLoading(false);
-    }, (err) => {
-      console.warn("Clients snapshot error:", err);
+    const unsub = subscribeToCoachClients(currentUser, (list) => {
+      setClients(list);
       setLoading(false);
     });
-    return () => unsubscribe();
+    return () => unsub();
   }, [currentUser]);
 
   useEffect(() => {
@@ -231,16 +218,39 @@ function Clients() {
     }
     setIsSubmitting(true);
     try {
-      await addDoc(collection(db, 'clients'), {
+      const clientData = {
         ...formData,
         initialWeight: parseFloat(formData.initialWeight) || 0,
         goalWeight: parseFloat(formData.goalWeight) || 0,
         height: parseFloat(formData.height) || 0,
         coachId: currentUser.uid,
-        createdAt: serverTimestamp(),
-        joinedAt: serverTimestamp(),
+        assignedCoachId: currentUser.uid,
+        coachEmail: currentUser.email || '',
+        coachName: currentUser.displayName || currentUser.fullName || '',
+        createdAt: new Date().toISOString(),
+        joinedAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
         status: 'active'
+      };
+
+      const docRef = await addDoc(collection(db, 'clients'), {
+        ...clientData,
+        createdAt: serverTimestamp(),
+        joinedAt: serverTimestamp()
       });
+
+      try {
+        await setDoc(doc(db, 'athletes', docRef.id), {
+          ...clientData,
+          id: docRef.id,
+          createdAt: serverTimestamp(),
+          joinedAt: serverTimestamp()
+        }, { merge: true });
+      } catch (athErr) {
+        console.warn('Athletes doc set notice:', athErr);
+      }
+
+      saveClientToLocal({ id: docRef.id, ...clientData });
+
       setIsModalOpen(false);
       setFormData({ name: '', phone: '', email: '', initialWeight: '', goalWeight: '', height: '', unitPreference: 'kg', dob: '', gender: '', occupation: '', tags: [], customTags: [], injuries: '' });
       setStep(1);
