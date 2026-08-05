@@ -149,14 +149,17 @@ function Programs() {
 
   useEffect(() => {
     if (!currentUser) return;
+    const isDemoCoach = currentUser.isDemo || currentUser.uid === 'demo-coach-123' || currentUser.email === 'coach@lakasfit.com';
 
-    const q = query(
-      collection(db, 'clients'),
-      where('coachId', '==', currentUser.uid)
-    );
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      setClients(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    const unsubscribe = onSnapshot(collection(db, 'clients'), (snapshot) => {
+      const allDocs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const clientList = allDocs.filter(c => {
+        if (c.coachId && c.coachId === currentUser.uid) return true;
+        if (currentUser.email && c.coachEmail && c.coachEmail === currentUser.email) return true;
+        if (isDemoCoach && (c.coachId === 'demo-coach-123' || c.coachEmail === 'coach@lakasfit.com')) return true;
+        return false;
+      });
+      setClients(clientList);
     }, (err) => {
       console.warn("Clients snapshot error in Programs:", err);
     });
@@ -444,9 +447,38 @@ function Programs() {
     }
   };
 
-  const deleteProgram = async (id) => {
-    if (window.confirm("Delete this program template?")) {
-      await deleteDoc(doc(db, 'programs', id));
+  const deleteProgram = async (id, name = 'this program template') => {
+    if (!id) return;
+
+    if (window.confirm(`Are you sure you want to delete "${name}"? This action cannot be undone.`)) {
+      try {
+        setIsSaving(true);
+        // Delete main program document
+        await deleteDoc(doc(db, 'programs', id));
+
+        // Clean up linked child versions if any
+        try {
+          const childQuery = query(collection(db, 'programs'), where('parentId', '==', id));
+          const childSnap = await getDocs(childQuery);
+          const childDeletes = childSnap.docs.map(d => deleteDoc(doc(db, 'programs', d.id)));
+          await Promise.all(childDeletes);
+        } catch (childErr) {
+          console.warn("Child version cleanup notice:", childErr);
+        }
+
+        // Optimistically update local state so card disappears immediately
+        setPrograms(prev => prev.filter(p => p.id !== id));
+        setHistoryVersions(prev => prev.filter(p => p.id !== id));
+
+        if (editingId === id) {
+          closeBuilder();
+        }
+      } catch (error) {
+        console.error("Error deleting program:", error);
+        alert(`Failed to delete program: ${error.message || 'Permission or network issue'}`);
+      } finally {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -599,8 +631,13 @@ function Programs() {
                     <Copy size={16} />
                   </button>
                   <button 
-                    onClick={() => deleteProgram(program.id)}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteProgram(program.id, program.name);
+                    }}
                     className="p-3 bg-slate-950 hover:bg-rose-900/30 text-slate-600 hover:text-rose-500 rounded-xl border border-slate-800 transition-all"
+                    title="Delete Program Template"
                   >
                     <Trash2 size={16} />
                   </button>
@@ -845,12 +882,23 @@ function Programs() {
                       </p>
                     </div>
                     <p className="text-slate-300 text-xs font-bold uppercase tracking-wide mb-3">{version.workouts?.length} Workouts • {version.workouts?.reduce((acc, w) => acc + (w.exercises?.length || 0), 0)} Exercises</p>
-                    <button 
-                      onClick={() => { setIsHistoryOpen(false); openBuilderForEdit(version); }}
-                      className="text-[9px] font-black uppercase tracking-widest text-indigo-400 hover:text-indigo-300 transition-colors flex items-center gap-1"
-                    >
-                      Preview / Restore <ChevronRight size={10} />
-                    </button>
+                    <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-800/60">
+                      <button 
+                        type="button"
+                        onClick={() => { setIsHistoryOpen(false); openBuilderForEdit(version); }}
+                        className="text-[9px] font-black uppercase tracking-widest text-indigo-400 hover:text-indigo-300 transition-colors flex items-center gap-1"
+                      >
+                        Preview / Restore <ChevronRight size={10} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteProgram(version.id, `${selectedProgramForHistory?.name} (v${version.version || 1})`)}
+                        className="text-[9px] font-black uppercase tracking-widest text-slate-500 hover:text-rose-400 transition-colors flex items-center gap-1"
+                        title="Delete Version"
+                      >
+                        <Trash2 size={12} /> Delete Version
+                      </button>
+                    </div>
                   </div>
                 ))
               ) : (

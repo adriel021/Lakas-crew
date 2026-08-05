@@ -10,7 +10,10 @@ import {
   Users,
   UserCheck,
   Menu,
-  X
+  X,
+  Dumbbell,
+  ShieldCheck,
+  User
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import LakasLogo from '../brand/LakasLogo';
@@ -19,9 +22,11 @@ import { useAuth } from '../../context/AuthContext';
 const Sidebar = ({ teamStats }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { logout } = useAuth();
+  const { logout, currentUser } = useAuth();
   const [now, setNow] = useState(new Date());
   const [isOpen, setIsOpen] = useState(false);
+
+  const isAthlete = currentUser?.role === 'client' || currentUser?.role === 'athlete';
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -37,7 +42,7 @@ const Sidebar = ({ teamStats }) => {
     }
   };
 
-  const navItems = [
+  const coachNavItems = [
     { icon: <LayoutDashboard size={20} />, label: 'Dashboard', path: '/' },
     { icon: <Users size={20} />, label: 'Athletes', path: '/clients' },
     { icon: <ScrollText size={20} />, label: 'Programs', path: '/programs' },
@@ -48,7 +53,17 @@ const Sidebar = ({ teamStats }) => {
     { icon: <BarChart3 size={20} />, label: 'Analytics', path: '/analytics' },
   ];
 
-  const bottomNavItems = [
+  const athleteNavItems = [
+    { icon: <UserCheck size={20} />, label: 'Athlete Portal', path: '/portal' },
+    { icon: <Dumbbell size={20} />, label: 'Active Workout', path: `/workout/${currentUser?.uid || 'me'}` },
+    { icon: <Trophy size={20} />, label: 'My PR Records', path: '/records' },
+    { icon: <Target size={20} />, label: 'Training Goals', path: '/goals' },
+    { icon: <BarChart3 size={20} />, label: 'Performance Analytics', path: '/analytics' },
+  ];
+
+  const navItems = isAthlete ? athleteNavItems : coachNavItems;
+
+  const coachBottomNavItems = [
     { icon: <LayoutDashboard size={18} />, label: 'Home', path: '/' },
     { icon: <Users size={18} />, label: 'Athletes', path: '/clients' },
     { icon: <ScrollText size={18} />, label: 'Programs', path: '/programs' },
@@ -59,10 +74,21 @@ const Sidebar = ({ teamStats }) => {
     { icon: <BarChart3 size={18} />, label: 'Analytics', path: '/analytics' },
   ];
 
+  const athleteBottomNavItems = [
+    { icon: <UserCheck size={18} />, label: 'Portal', path: '/portal' },
+    { icon: <Dumbbell size={18} />, label: 'Workout', path: `/workout/${currentUser?.uid || 'me'}` },
+    { icon: <Trophy size={18} />, label: 'Records', path: '/records' },
+    { icon: <Target size={18} />, label: 'Goals', path: '/goals' },
+    { icon: <BarChart3 size={18} />, label: 'Analytics', path: '/analytics' },
+  ];
+
+  const bottomNavItems = isAthlete ? athleteBottomNavItems : coachBottomNavItems;
+
   const handleNavClick = (path) => {
     navigate(path);
     setIsOpen(false);
   };
+
 
   return (
     <>
@@ -190,9 +216,15 @@ const Sidebar = ({ teamStats }) => {
                 {now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
               </p>
             </div>
-            <div className="flex items-center gap-1.5 bg-indigo-500/10 border border-indigo-500/20 px-2.5 py-1 rounded-md">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span className="text-indigo-300 text-[9px] font-black uppercase tracking-wider">Coach</span>
+            <div className={`flex items-center gap-1.5 border px-2.5 py-1 rounded-md ${
+              isAthlete 
+                ? 'bg-purple-500/10 border-purple-500/20 text-purple-300' 
+                : 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300'
+            }`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${isAthlete ? 'bg-purple-400' : 'bg-emerald-400'} animate-pulse`}></span>
+              <span className="text-[9px] font-black uppercase tracking-wider">
+                {isAthlete ? 'Athlete' : 'Coach'}
+              </span>
             </div>
           </div>
         </div>

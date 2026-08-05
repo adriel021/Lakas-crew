@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { auth } from '../firebase/config';
+import { auth, db } from '../firebase/config';
 import { onAuthStateChanged, signOut, signInAnonymously } from 'firebase/auth';
+import { collection, query, where, getDocs } from 'firebase/firestore';
 
 const AuthContext = createContext();
 
@@ -8,22 +9,24 @@ export const AuthProvider = ({ children }) => {
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const demoLogin = async () => {
+  const demoLogin = async (role = 'coach') => {
+    const demoUid = role === 'client' ? 'demo-athlete-123' : 'demo-coach-123';
     try {
-      const cred = await signInAnonymously(auth);
-      const user = cred.user;
+      await signInAnonymously(auth);
       setCurrentUser({
-        uid: user.uid,
-        displayName: 'Coach (Demo)',
-        email: 'coach@lakasfit.com',
+        uid: demoUid,
+        displayName: role === 'client' ? 'Athlete (Demo)' : 'Coach (Demo)',
+        email: role === 'client' ? 'athlete@lakasfit.com' : 'coach@lakasfit.com',
+        role: role,
         isDemo: true
       });
     } catch (err) {
       console.warn("Anonymous auth fallback:", err);
       setCurrentUser({
-        uid: 'demo-coach-123',
-        displayName: 'Coach (Demo)',
-        email: 'coach@lakasfit.com',
+        uid: demoUid,
+        displayName: role === 'client' ? 'Athlete (Demo)' : 'Coach (Demo)',
+        email: role === 'client' ? 'athlete@lakasfit.com' : 'coach@lakasfit.com',
+        role: role,
         isDemo: true
       });
     }
@@ -40,12 +43,48 @@ export const AuthProvider = ({ children }) => {
   };
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
+        if (user.isAnonymous) {
+          setCurrentUser(prev => ({
+            uid: prev?.uid || user.uid,
+            displayName: prev?.displayName || (prev?.role === 'client' ? 'Athlete (Demo)' : 'Coach (Demo)'),
+            email: prev?.email || (prev?.role === 'client' ? 'athlete@lakasfit.com' : 'coach@lakasfit.com'),
+            role: prev?.role || 'coach',
+            isDemo: true
+          }));
+          setLoading(false);
+          return;
+        }
+
+        let userRole = 'coach';
+        let userDisplayName = user.displayName || 'User';
+
+        try {
+          const qUser = query(collection(db, 'users'), where('uid', '==', user.uid));
+          const userSnap = await getDocs(qUser);
+          if (!userSnap.empty) {
+            const data = userSnap.docs[0].data();
+            if (data.role) userRole = data.role;
+            if (data.fullName) userDisplayName = data.fullName;
+          } else {
+            const qClient = query(collection(db, 'clients'), where('uid', '==', user.uid));
+            const clientSnap = await getDocs(qClient);
+            if (!clientSnap.empty) {
+              userRole = 'client';
+              const clientData = clientSnap.docs[0].data();
+              if (clientData.name) userDisplayName = clientData.name;
+            }
+          }
+        } catch (err) {
+          console.warn("User role fetch notice:", err);
+        }
+
         setCurrentUser(prev => ({
           uid: user.uid,
-          displayName: user.displayName || prev?.displayName || 'Coach',
-          email: user.email || prev?.email || 'coach@lakasfit.com',
+          displayName: userDisplayName || prev?.displayName || 'User',
+          email: user.email || prev?.email || '',
+          role: prev?.role || userRole,
           isDemo: prev?.isDemo || false
         }));
       } else {

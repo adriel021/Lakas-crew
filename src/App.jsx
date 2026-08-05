@@ -26,17 +26,17 @@ function App() {
           </ProtectedRoute>
         } />
         <Route path="/clients" element={
-          <ProtectedRoute>
+          <ProtectedRoute requireCoach={true}>
             <Clients />
           </ProtectedRoute>
         } />
         <Route path="/programs" element={
-          <ProtectedRoute>
+          <ProtectedRoute requireCoach={true}>
             <Programs />
           </ProtectedRoute>
         } />
         <Route path="/schedule" element={
-          <ProtectedRoute>
+          <ProtectedRoute requireCoach={true}>
             <Schedule />
           </ProtectedRoute>
         } />
@@ -56,7 +56,7 @@ function App() {
           </ProtectedRoute>
         } />
         <Route path="/client/:clientId" element={
-          <ProtectedRoute>
+          <ProtectedRoute requireCoach={true}>
             <ClientProfile />
           </ProtectedRoute>
         } />

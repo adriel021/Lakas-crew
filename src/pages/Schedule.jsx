@@ -20,11 +20,18 @@ function Schedule() {
     if (!currentUser) return;
 
     // 1. Fetch Clients to map names to assignments
-    const clientsQ = query(collection(db, 'clients'), where('coachId', '==', currentUser.uid));
-    const unsubscribeClients = onSnapshot(clientsQ, (snapshot) => {
+    const isDemoCoach = currentUser.isDemo || currentUser.uid === 'demo-coach-123' || currentUser.email === 'coach@lakasfit.com';
+    const unsubscribeClients = onSnapshot(collection(db, 'clients'), (snapshot) => {
       const clientMap = {};
       snapshot.docs.forEach(doc => {
-        clientMap[doc.id] = doc.data();
+        const data = doc.data();
+        if (
+          data.coachId === currentUser.uid ||
+          (currentUser.email && data.coachEmail === currentUser.email) ||
+          (isDemoCoach && (data.coachId === 'demo-coach-123' || data.coachEmail === 'coach@lakasfit.com'))
+        ) {
+          clientMap[doc.id] = data;
+        }
       });
       setClients(clientMap);
     }, (err) => {

@@ -56,8 +56,13 @@ export default function ClientPortal() {
   const [videoModalUrl, setVideoModalUrl] = useState(null);
   const [exportToast, setExportToast] = useState(null);
 
+  const isAthlete = currentUser?.role === 'client' || currentUser?.role === 'athlete';
+
   // Dynamic Coach Name
   const coachName = useMemo(() => {
+    if (isAthlete && currentUser?.coachName) {
+      return currentUser.coachName;
+    }
     if (currentUser?.displayName && !currentUser.displayName.includes('Demo')) {
       return currentUser.displayName;
     }
@@ -68,56 +73,99 @@ export default function ClientPortal() {
       return currentUser.email.split('@')[0];
     }
     return 'Coach';
-  }, [currentUser]);
+  }, [currentUser, isAthlete]);
 
-  // Firestore Live Listener for Athletes created by coach
+  // Firestore Live Listener for Athletes created by coach or athlete self record
   useEffect(() => {
     if (!currentUser) return;
-    const q = query(
-      collection(db, 'clients'),
-      where('coachId', '==', currentUser.uid)
-    );
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(d => {
-        const data = d.data();
-        let formattedDate = 'Active';
-        if (data.joinedDate) {
-          formattedDate = data.joinedDate;
-        } else if (data.createdAt?.seconds) {
-          formattedDate = new Date(data.createdAt.seconds * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-        }
-        return {
-          id: d.id,
-          name: data.name || 'Unnamed Athlete',
-          category: data.tags?.[0] || 'Strength & Conditioning',
-          avatar: data.avatar || data.photoUrl || null,
-          joinedDate: formattedDate,
-          streak: data.streak || 1,
-          unit: data.unitPreference || 'kg'
-        };
-      });
-      setFirestoreClients(list);
-      
-      // Auto select requested athlete or keep 'all'
-      if (list.length > 0) {
-        setSelectedClientId(prev => {
-          if (prev === 'all') return 'all';
-          if (urlClientId && list.some(item => item.id === urlClientId)) {
-            return urlClientId;
-          }
-          if (!prev || (prev !== 'all' && !list.some(item => item.id === prev))) {
-            return 'all';
-          }
-          return prev;
+
+    if (isAthlete) {
+      const q = query(
+        collection(db, 'clients'),
+        where('email', '==', currentUser.email || '')
+      );
+      const unsubscribe = onSnapshot(q, (snapshot) => {
+        let list = snapshot.docs.map(d => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: data.name || currentUser.displayName || 'Athlete',
+            coachName: data.coachName || currentUser.coachName || 'Assigned Coach',
+            category: data.tags?.[0] || 'Strength & Conditioning',
+            avatar: data.avatar || data.photoUrl || null,
+            joinedDate: data.joinedDate || 'Active',
+            streak: data.streak || 1,
+            unit: data.unitPreference || 'kg'
+          };
         });
-      } else {
-        setSelectedClientId('all');
-      }
-    }, (err) => {
-      console.warn('Firestore clients error in ClientPortal:', err);
-    });
-    return () => unsubscribe();
-  }, [currentUser, urlClientId]);
+
+        if (list.length === 0) {
+          list = [{
+            id: currentUser.uid,
+            name: currentUser.displayName || 'Athlete',
+            coachName: currentUser.coachName || 'Demo Coach',
+            category: 'Strength & Conditioning',
+            avatar: null,
+            joinedDate: 'Active',
+            streak: 1,
+            unit: 'kg'
+          }];
+        }
+
+        setFirestoreClients(list);
+        setSelectedClientId(list[0].id || currentUser.uid);
+      }, (err) => {
+        console.warn('Athlete client fetch notice:', err);
+        setSelectedClientId(currentUser.uid);
+      });
+      return () => unsubscribe();
+    } else {
+      const q = query(
+        collection(db, 'clients'),
+        where('coachId', '==', currentUser.uid)
+      );
+      const unsubscribe = onSnapshot(q, (snapshot) => {
+        const list = snapshot.docs.map(d => {
+          const data = d.data();
+          let formattedDate = 'Active';
+          if (data.joinedDate) {
+            formattedDate = data.joinedDate;
+          } else if (data.createdAt?.seconds) {
+            formattedDate = new Date(data.createdAt.seconds * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+          }
+          return {
+            id: d.id,
+            name: data.name || 'Unnamed Athlete',
+            category: data.tags?.[0] || 'Strength & Conditioning',
+            avatar: data.avatar || data.photoUrl || null,
+            joinedDate: formattedDate,
+            streak: data.streak || 1,
+            unit: data.unitPreference || 'kg'
+          };
+        });
+        setFirestoreClients(list);
+        
+        // Auto select requested athlete or keep 'all'
+        if (list.length > 0) {
+          setSelectedClientId(prev => {
+            if (prev === 'all') return 'all';
+            if (urlClientId && list.some(item => item.id === urlClientId)) {
+              return urlClientId;
+            }
+            if (!prev || (prev !== 'all' && !list.some(item => item.id === prev))) {
+              return 'all';
+            }
+            return prev;
+          });
+        } else {
+          setSelectedClientId('all');
+        }
+      }, (err) => {
+        console.warn('Firestore clients error in ClientPortal:', err);
+      });
+      return () => unsubscribe();
+    }
+  }, [currentUser, urlClientId, isAthlete]);
 
   // Firestore Live Listener for Sessions for active client (or all clients)
   useEffect(() => {
@@ -126,7 +174,12 @@ export default function ClientPortal() {
       return;
     }
     let q;
-    if (selectedClientId === 'all') {
+    if (isAthlete) {
+      q = query(
+        collection(db, 'sessions'),
+        where('clientId', '==', selectedClientId)
+      );
+    } else if (selectedClientId === 'all') {
       q = query(
         collection(db, 'sessions'),
         where('coachId', '==', currentUser.uid)
@@ -144,7 +197,7 @@ export default function ClientPortal() {
       setFirestoreSessions(docs);
     }, (err) => console.warn('Sessions snapshot error in portal:', err));
     return () => unsub();
-  }, [currentUser, selectedClientId]);
+  }, [currentUser, selectedClientId, isAthlete]);
 
   // Firestore Live Listener for Active Program Assignments
   useEffect(() => {
@@ -153,33 +206,32 @@ export default function ClientPortal() {
       setAllAssignments([]);
       return;
     }
-    if (selectedClientId === 'all') {
-      const q = query(
+    let q;
+    if (isAthlete) {
+      q = query(
+        collection(db, 'programAssignments'),
+        where('clientId', '==', selectedClientId)
+      );
+    } else if (selectedClientId === 'all') {
+      q = query(
         collection(db, 'programAssignments'),
         where('coachId', '==', currentUser.uid)
       );
-      const unsub = onSnapshot(q, (snapshot) => {
-        const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        const activeList = list.filter(a => a.status === 'active');
-        setAllAssignments(activeList);
-        setActiveAssignment(activeList[0] || null);
-      }, (err) => console.warn('Assignments snapshot error in portal:', err));
-      return () => unsub();
     } else {
-      const q = query(
+      q = query(
         collection(db, 'programAssignments'),
         where('clientId', '==', selectedClientId),
         where('coachId', '==', currentUser.uid)
       );
-      const unsub = onSnapshot(q, (snapshot) => {
-        const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        const active = list.find(a => a.status === 'active') || list[0] || null;
-        setActiveAssignment(active);
-        setAllAssignments(active ? [active] : []);
-      }, (err) => console.warn('Assignment snapshot error in portal:', err));
-      return () => unsub();
     }
-  }, [currentUser, selectedClientId]);
+    const unsub = onSnapshot(q, (snapshot) => {
+      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const activeList = list.filter(a => a.status === 'active');
+      setAllAssignments(activeList);
+      setActiveAssignment(activeList[0] || null);
+    }, (err) => console.warn('Assignments snapshot error in portal:', err));
+    return () => unsub();
+  }, [currentUser, selectedClientId, isAthlete]);
 
   // Fetch program details for active assignment
   useEffect(() => {

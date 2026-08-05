@@ -139,9 +139,17 @@ function Dashboard() {
       console.warn("History snapshot error:", err);
     });
 
-    const clientsQ = query(collection(db, 'clients'), where('coachId', '==', currentUser.uid));
-    const unsubscribeClients = onSnapshot(clientsQ, (snapshot) => {
-      setClients(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    const isDemoCoach = currentUser.isDemo || currentUser.uid === 'demo-coach-123' || currentUser.email === 'coach@lakasfit.com';
+
+    const unsubscribeClients = onSnapshot(collection(db, 'clients'), (snapshot) => {
+      const allDocs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const clientList = allDocs.filter(c => {
+        if (c.coachId && c.coachId === currentUser.uid) return true;
+        if (currentUser.email && c.coachEmail && c.coachEmail === currentUser.email) return true;
+        if (isDemoCoach && (c.coachId === 'demo-coach-123' || c.coachEmail === 'coach@lakasfit.com')) return true;
+        return false;
+      });
+      setClients(clientList);
       setLoading(false);
     }, (err) => {
       console.warn("Clients snapshot error:", err);
