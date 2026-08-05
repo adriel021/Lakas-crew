@@ -26,7 +26,9 @@ import {
   X,
   Trash2,
   ShieldCheck,
-  Plus
+  Plus,
+  Eye,
+  Search
 } from 'lucide-react';
 
 // Client Profiles, Workout History and Schedule populated dynamically from Firestore
@@ -41,9 +43,11 @@ export default function ClientPortal() {
   const urlClientId = searchParams.get('client');
 
   const [firestoreClients, setFirestoreClients] = useState([]);
-  const [selectedClientId, setSelectedClientId] = useState('');
+  const [selectedClientId, setSelectedClientId] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [records, setRecords] = useState([]);
   const [firestoreSessions, setFirestoreSessions] = useState([]);
+  const [allAssignments, setAllAssignments] = useState([]);
   const [activeAssignment, setActiveAssignment] = useState(null);
   const [assignedProgram, setAssignedProgram] = useState(null);
   const [selectedSessionPlan, setSelectedSessionPlan] = useState(null);
@@ -94,19 +98,20 @@ export default function ClientPortal() {
       });
       setFirestoreClients(list);
       
-      // Auto select requested athlete or first real athlete if current selection is empty or invalid
+      // Auto select requested athlete or keep 'all'
       if (list.length > 0) {
         setSelectedClientId(prev => {
+          if (prev === 'all') return 'all';
           if (urlClientId && list.some(item => item.id === urlClientId)) {
             return urlClientId;
           }
-          if (!prev || !list.some(item => item.id === prev)) {
-            return list[0].id;
+          if (!prev || (prev !== 'all' && !list.some(item => item.id === prev))) {
+            return 'all';
           }
           return prev;
         });
       } else {
-        setSelectedClientId('');
+        setSelectedClientId('all');
       }
     }, (err) => {
       console.warn('Firestore clients error in ClientPortal:', err);
@@ -114,17 +119,25 @@ export default function ClientPortal() {
     return () => unsubscribe();
   }, [currentUser, urlClientId]);
 
-  // Firestore Live Listener for Sessions for active client
+  // Firestore Live Listener for Sessions for active client (or all clients)
   useEffect(() => {
     if (!currentUser || !selectedClientId) {
       setFirestoreSessions([]);
       return;
     }
-    const q = query(
-      collection(db, 'sessions'),
-      where('clientId', '==', selectedClientId),
-      where('coachId', '==', currentUser.uid)
-    );
+    let q;
+    if (selectedClientId === 'all') {
+      q = query(
+        collection(db, 'sessions'),
+        where('coachId', '==', currentUser.uid)
+      );
+    } else {
+      q = query(
+        collection(db, 'sessions'),
+        where('clientId', '==', selectedClientId),
+        where('coachId', '==', currentUser.uid)
+      );
+    }
     const unsub = onSnapshot(q, (snapshot) => {
       const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       docs.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
@@ -133,23 +146,39 @@ export default function ClientPortal() {
     return () => unsub();
   }, [currentUser, selectedClientId]);
 
-  // Firestore Live Listener for Active Program Assignment
+  // Firestore Live Listener for Active Program Assignments
   useEffect(() => {
     if (!currentUser || !selectedClientId) {
       setActiveAssignment(null);
+      setAllAssignments([]);
       return;
     }
-    const q = query(
-      collection(db, 'programAssignments'),
-      where('clientId', '==', selectedClientId),
-      where('coachId', '==', currentUser.uid)
-    );
-    const unsub = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      const active = list.find(a => a.status === 'active') || list[0] || null;
-      setActiveAssignment(active);
-    }, (err) => console.warn('Assignment snapshot error in portal:', err));
-    return () => unsub();
+    if (selectedClientId === 'all') {
+      const q = query(
+        collection(db, 'programAssignments'),
+        where('coachId', '==', currentUser.uid)
+      );
+      const unsub = onSnapshot(q, (snapshot) => {
+        const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        const activeList = list.filter(a => a.status === 'active');
+        setAllAssignments(activeList);
+        setActiveAssignment(activeList[0] || null);
+      }, (err) => console.warn('Assignments snapshot error in portal:', err));
+      return () => unsub();
+    } else {
+      const q = query(
+        collection(db, 'programAssignments'),
+        where('clientId', '==', selectedClientId),
+        where('coachId', '==', currentUser.uid)
+      );
+      const unsub = onSnapshot(q, (snapshot) => {
+        const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        const active = list.find(a => a.status === 'active') || list[0] || null;
+        setActiveAssignment(active);
+        setAllAssignments(active ? [active] : []);
+      }, (err) => console.warn('Assignment snapshot error in portal:', err));
+      return () => unsub();
+    }
   }, [currentUser, selectedClientId]);
 
   // Fetch program details for active assignment
@@ -202,7 +231,31 @@ export default function ClientPortal() {
     }
   }, []);
 
-  const activeClient = allClients.find(c => c.id === selectedClientId) || allClients[0] || null;
+  // Client Map for looking up athlete names
+  const clientMap = useMemo(() => {
+    const map = {};
+    allClients.forEach(c => {
+      map[c.id] = c;
+    });
+    return map;
+  }, [allClients]);
+
+  const isAllClients = selectedClientId === 'all';
+
+  const activeClient = useMemo(() => {
+    if (isAllClients) {
+      return {
+        id: 'all',
+        name: 'All Athletes',
+        category: `${allClients.length} Total Athletes`,
+        avatar: null,
+        joinedDate: 'Full Roster Overview',
+        streak: allClients.reduce((acc, c) => acc + (c.streak || 0), 0),
+        unit: 'kg'
+      };
+    }
+    return allClients.find(c => c.id === selectedClientId) || allClients[0] || null;
+  }, [isAllClients, selectedClientId, allClients]);
 
   const handleDownloadCertificate = (cert) => {
     if (!cert) return;
@@ -317,7 +370,7 @@ export default function ClientPortal() {
   
   // Dynamic clientWorkouts from Firestore
   const clientWorkouts = useMemo(() => {
-    return firestoreSessions.map(s => {
+    let list = firestoreSessions.map(s => {
       let vol = 0;
       if (Array.isArray(s.exercises)) {
         s.exercises.forEach(ex => {
@@ -328,56 +381,146 @@ export default function ClientPortal() {
           }
         });
       }
+      const athlete = clientMap[s.clientId];
       return {
         id: s.id,
+        clientId: s.clientId,
+        clientName: s.clientName || athlete?.name || 'Athlete',
         date: s.date ? new Date(s.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent',
         title: s.programName || s.workoutName || 'Completed Workout Session',
         exercises: (s.exercises || []).length,
+        exerciseNames: (s.exercises || []).map(e => e.name || '').join(' '),
         volume: `${vol} ${activeClient?.unit || 'kg'}`,
         duration: s.duration ? `${s.duration} mins` : '45 mins',
         status: 'Verified Log'
       };
     });
-  }, [firestoreSessions, activeClient]);
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      list = list.filter(w =>
+        (w.title && w.title.toLowerCase().includes(q)) ||
+        (w.clientName && w.clientName.toLowerCase().includes(q)) ||
+        (w.exerciseNames && w.exerciseNames.toLowerCase().includes(q)) ||
+        (w.status && w.status.toLowerCase().includes(q)) ||
+        (w.date && w.date.toLowerCase().includes(q))
+      );
+    }
+    return list;
+  }, [firestoreSessions, activeClient, clientMap, searchQuery]);
 
   // Dynamic upcoming schedule from active assignment or program
   const upcomingSchedule = useMemo(() => {
-    if (assignedProgram && Array.isArray(assignedProgram.workouts) && assignedProgram.workouts.length > 0) {
-      return assignedProgram.workouts.map((w, idx) => ({
-        day: `Day ${idx + 1}`,
-        title: w.name || `Workout Block ${idx + 1}`,
-        time: `${(w.exercises || []).length} Exercises Prescribed`,
-        workout: w,
-        programName: assignedProgram.name
-      }));
-    }
-    if (activeAssignment && Array.isArray(activeAssignment.programWorkouts) && activeAssignment.programWorkouts.length > 0) {
-      return activeAssignment.programWorkouts.map((w, idx) => ({
-        day: `Day ${idx + 1}`,
-        title: w.name || `Workout Block ${idx + 1}`,
-        time: `${(w.exercises || []).length} Exercises Prescribed`,
-        workout: w,
-        programName: activeAssignment.programName
-      }));
-    }
-    if (activeAssignment) {
-      return [
-        { 
-          day: 'Active Plan', 
-          title: activeAssignment.programName || 'Custom Athletic Program', 
-          time: 'Assigned Program',
-          workout: null,
-          programName: activeAssignment.programName
+    let raw = [];
+    if (isAllClients && allAssignments.length > 0) {
+      allAssignments.forEach(assign => {
+        const athlete = clientMap[assign.clientId];
+        const athleteName = assign.clientName || athlete?.name || 'Athlete';
+        if (Array.isArray(assign.programWorkouts) && assign.programWorkouts.length > 0) {
+          assign.programWorkouts.forEach((w, idx) => {
+            raw.push({
+              day: `Day ${idx + 1}`,
+              title: w.name || `Workout Block ${idx + 1}`,
+              time: `${(w.exercises || []).length} Exercises Prescribed`,
+              workout: w,
+              programName: assign.programName,
+              clientName: athleteName
+            });
+          });
+        } else {
+          raw.push({
+            day: 'Active Plan',
+            title: assign.programName || 'Custom Athletic Program',
+            time: 'Assigned Program',
+            workout: null,
+            programName: assign.programName,
+            clientName: athleteName
+          });
         }
-      ];
+      });
+    } else {
+      if (assignedProgram && Array.isArray(assignedProgram.workouts) && assignedProgram.workouts.length > 0) {
+        raw = assignedProgram.workouts.map((w, idx) => ({
+          day: `Day ${idx + 1}`,
+          title: w.name || `Workout Block ${idx + 1}`,
+          time: `${(w.exercises || []).length} Exercises Prescribed`,
+          workout: w,
+          programName: assignedProgram.name,
+          clientName: activeClient?.name
+        }));
+      } else if (activeAssignment && Array.isArray(activeAssignment.programWorkouts) && activeAssignment.programWorkouts.length > 0) {
+        raw = activeAssignment.programWorkouts.map((w, idx) => ({
+          day: `Day ${idx + 1}`,
+          title: w.name || `Workout Block ${idx + 1}`,
+          time: `${(w.exercises || []).length} Exercises Prescribed`,
+          workout: w,
+          programName: activeAssignment.programName,
+          clientName: activeClient?.name
+        }));
+      } else if (activeAssignment) {
+        raw = [
+          { 
+            day: 'Active Plan', 
+            title: activeAssignment.programName || 'Custom Athletic Program', 
+            time: 'Assigned Program',
+            workout: null,
+            programName: activeAssignment.programName,
+            clientName: activeClient?.name
+          }
+        ];
+      }
     }
-    return [];
-  }, [activeAssignment, assignedProgram]);
 
-  // Filter PR records for active client
-  const clientPRs = activeClient
-    ? records.filter(r => r.clientId === selectedClientId || (r.clientName && activeClient.name && r.clientName.toLowerCase().includes(activeClient.name.toLowerCase())))
-    : [];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      raw = raw.filter(s =>
+        (s.title && s.title.toLowerCase().includes(q)) ||
+        (s.programName && s.programName.toLowerCase().includes(q)) ||
+        (s.clientName && s.clientName.toLowerCase().includes(q)) ||
+        (s.day && s.day.toLowerCase().includes(q)) ||
+        (s.time && s.time.toLowerCase().includes(q))
+      );
+    }
+    return raw;
+  }, [isAllClients, allAssignments, assignedProgram, activeAssignment, activeClient, clientMap, searchQuery]);
+
+  // Filter PR records for active client or all clients
+  const clientPRs = useMemo(() => {
+    let list = records;
+    if (!isAllClients && activeClient) {
+      list = records.filter(r => r.clientId === selectedClientId || (r.clientName && activeClient.name && r.clientName.toLowerCase().includes(activeClient.name.toLowerCase())));
+    }
+
+    list = list.map(r => {
+      const athlete = clientMap[r.clientId];
+      return {
+        ...r,
+        clientName: r.clientName || athlete?.name || 'Athlete'
+      };
+    });
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      list = list.filter(r => 
+        (r.exercise && r.exercise.toLowerCase().includes(q)) ||
+        (r.clientName && r.clientName.toLowerCase().includes(q)) ||
+        (r.category && r.category.toLowerCase().includes(q)) ||
+        (r.notes && r.notes.toLowerCase().includes(q)) ||
+        (r.weight && String(r.weight).includes(q))
+      );
+    }
+    return list;
+  }, [records, isAllClients, selectedClientId, activeClient, clientMap, searchQuery]);
+
+  // Filtered clients list for All Athletes view or search
+  const filteredAthletes = useMemo(() => {
+    if (!searchQuery.trim()) return allClients;
+    const q = searchQuery.toLowerCase().trim();
+    return allClients.filter(c =>
+      (c.name && c.name.toLowerCase().includes(q)) ||
+      (c.category && c.category.toLowerCase().includes(q))
+    );
+  }, [allClients, searchQuery]);
 
   // Parse embeddable video URL
   const getEmbedUrl = (url) => {
@@ -418,26 +561,33 @@ export default function ClientPortal() {
 
             {/* Client Controls & Database Clean Actions */}
             <div className="flex flex-wrap items-center gap-3">
-              {allClients.length > 0 && activeClient && (
+              {activeClient && (
                 <div className="bg-slate-900/90 border border-slate-800 p-2 rounded-2xl flex items-center gap-3">
                   <span className="text-[10px] text-slate-500 font-black uppercase tracking-wider px-2">Viewing As:</span>
                   <div className="flex items-center gap-2">
-                    {activeClient.avatar ? (
+                    {isAllClients ? (
+                      <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-600 to-indigo-600 border border-purple-400/50 flex items-center justify-center font-black text-white text-xs italic shadow-md shrink-0">
+                        ALL
+                      </div>
+                    ) : activeClient.avatar ? (
                       <img 
                         src={activeClient.avatar} 
                         alt={activeClient.name} 
-                        className="w-9 h-9 rounded-xl object-cover border border-purple-500/40"
+                        className="w-9 h-9 rounded-xl object-cover border border-purple-500/40 shrink-0"
                       />
                     ) : (
-                      <div className="w-9 h-9 rounded-xl bg-purple-600/30 border border-purple-500/40 flex items-center justify-center font-black text-purple-300 text-xs italic">
+                      <div className="w-9 h-9 rounded-xl bg-purple-600/30 border border-purple-500/40 flex items-center justify-center font-black text-purple-300 text-xs italic shrink-0">
                         {activeClient.name ? activeClient.name.substring(0, 2).toUpperCase() : 'AT'}
                       </div>
                     )}
                     <select
                       value={selectedClientId}
                       onChange={(e) => setSelectedClientId(e.target.value)}
-                      className="bg-slate-950 border border-slate-800 text-xs font-black text-white px-3 py-1.5 rounded-xl focus:outline-none focus:border-purple-500 cursor-pointer"
+                      className="bg-slate-950 border border-slate-800 text-xs font-black text-white px-3 py-2 rounded-xl focus:outline-none focus:border-purple-500 cursor-pointer max-w-[220px]"
                     >
+                      <option value="all" className="bg-slate-900 text-purple-300 font-bold">
+                        🌟 All Athletes ({allClients.length})
+                      </option>
                       {allClients.map(c => (
                         <option key={c.id} value={c.id} className="bg-slate-900 text-white">
                           {c.name} ({c.category})
@@ -466,28 +616,69 @@ export default function ClientPortal() {
             </div>
           </div>
 
-          {/* Navigation Tabs */}
-          <div className="flex items-center gap-2 mt-6 overflow-x-auto pb-1 scrollbar-none">
-            {[
-              { id: 'overview', label: 'Overview', icon: <Activity className="w-4 h-4" /> },
-              { id: 'prs', label: `Personal Bests (${clientPRs.length})`, icon: <Trophy className="w-4 h-4" /> },
-              { id: 'history', label: `Workout History (${clientWorkouts.length})`, icon: <Clock className="w-4 h-4" /> },
-              { id: 'schedule', label: 'Upcoming Schedule', icon: <Calendar className="w-4 h-4" /> }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all shrink-0 ${
-                  activeTab === tab.id
-                    ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-lg shadow-purple-600/30'
-                    : 'bg-slate-900/80 text-slate-400 hover:text-white hover:bg-slate-800'
-                }`}
-              >
-                {tab.icon}
-                {tab.label}
-              </button>
-            ))}
+          {/* Interactive Search Bar & Navigation Bar */}
+          <div className="mt-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            {/* Navigation Tabs */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+              {[
+                { id: 'overview', label: 'Overview', icon: <Activity className="w-4 h-4" /> },
+                { id: 'prs', label: `Personal Bests (${clientPRs.length})`, icon: <Trophy className="w-4 h-4" /> },
+                { id: 'history', label: `Workout History (${clientWorkouts.length})`, icon: <Clock className="w-4 h-4" /> },
+                { id: 'schedule', label: 'Upcoming Schedule', icon: <Calendar className="w-4 h-4" /> }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shrink-0 ${
+                    activeTab === tab.id
+                      ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-lg shadow-purple-600/30'
+                      : 'bg-slate-900/80 text-slate-400 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  {tab.icon}
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Search Bar */}
+            <div className="relative w-full md:w-80">
+              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-purple-400">
+                <Search className="w-4 h-4" />
+              </div>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search athletes, PRs, exercises..."
+                className="w-full pl-10 pr-9 py-2.5 bg-slate-900/90 border border-slate-800 focus:border-purple-500 rounded-xl text-xs font-medium text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-purple-500 transition-all shadow-inner"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-white transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
+
+          {/* Active Search Badge Indicator */}
+          {searchQuery.trim() && (
+            <div className="mt-3 flex items-center gap-2 text-xs">
+              <span className="bg-purple-500/10 border border-purple-500/30 text-purple-300 px-3 py-1 rounded-xl font-bold flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                Filtered by: "{searchQuery}"
+              </span>
+              <button 
+                onClick={() => setSearchQuery('')}
+                className="text-slate-400 hover:text-white text-xs underline ml-1"
+              >
+                Reset Search
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Main Content Area */}
@@ -632,17 +823,22 @@ export default function ClientPortal() {
                   </h3>
                   <p className="text-slate-400 text-xs mb-6">Assigned by <span className="text-purple-300 font-bold">{coachName}</span></p>
 
-                  {upcomingSchedule.length > 0 ? (
+                   {upcomingSchedule.length > 0 ? (
                     <div className="space-y-3">
                       {upcomingSchedule.map((sch, i) => (
-                        <div key={i} className="bg-slate-950/80 border border-slate-800/80 p-4 rounded-2xl flex items-center justify-between">
+                        <div key={i} className="bg-slate-950/80 border border-slate-800/80 p-4 rounded-2xl flex items-center justify-between gap-3">
                           <div>
                             <span className="text-[10px] font-black uppercase text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded">
                               {sch.day} • {sch.time}
                             </span>
                             <h5 className="text-xs font-bold text-white mt-1.5">{sch.title}</h5>
                           </div>
-                          <CheckCircle2 className="w-5 h-5 text-slate-600 shrink-0" />
+                          <button
+                            onClick={() => setSelectedSessionPlan(sch)}
+                            className="bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 text-[11px] font-bold px-3 py-1.5 rounded-xl transition-all shrink-0 flex items-center gap-1"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> View Plan
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -663,51 +859,68 @@ export default function ClientPortal() {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-2xl font-black italic uppercase tracking-tight">Personal Best Hall of Fame</h2>
-                  <p className="text-slate-400 text-xs mt-1">Tracked milestones for {activeClient.name}</p>
+                  <p className="text-slate-400 text-xs mt-1">
+                    {isAllClients ? `All Personal Bests across ${allClients.length} athletes` : `Tracked milestones for ${activeClient.name}`}
+                  </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {clientPRs.map(pr => (
-                  <div key={pr.id} className="bg-slate-900/40 border border-slate-800 p-5 rounded-2xl hover:border-purple-500/50 transition-all flex flex-col justify-between">
-                    <div>
-                      <div className="flex justify-between items-center mb-2">
-                        <span className="text-[10px] font-black text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full uppercase">
-                          ⭐ ALL-TIME PR
-                        </span>
-                        <span className="text-[10px] text-slate-500">{pr.date}</span>
+              {clientPRs.length === 0 ? (
+                <div className="bg-slate-900/40 border border-slate-800 p-12 rounded-3xl text-center space-y-3">
+                  <Trophy className="w-10 h-10 text-amber-400/60 mx-auto" />
+                  <h3 className="text-base font-black italic uppercase text-white">No Personal Records Found</h3>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    {searchQuery ? `No PRs matching "${searchQuery}"` : `No personal records logged for ${activeClient?.name || 'selected view'}.`}
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {clientPRs.map(pr => (
+                    <div key={pr.id} className="bg-slate-900/40 border border-slate-800 p-5 rounded-2xl hover:border-purple-500/50 transition-all flex flex-col justify-between">
+                      <div>
+                        <div className="flex justify-between items-center mb-2 gap-2 flex-wrap">
+                          <span className="text-[10px] font-black text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full uppercase">
+                            ⭐ ALL-TIME PR
+                          </span>
+                          {(isAllClients || pr.clientName) && (
+                            <span className="text-[10px] font-black text-purple-300 bg-purple-500/10 border border-purple-500/20 px-2 py-0.5 rounded-md truncate max-w-[140px]">
+                              {pr.clientName || 'Athlete'}
+                            </span>
+                          )}
+                          <span className="text-[10px] text-slate-500 ml-auto">{pr.date}</span>
+                        </div>
+                        <h3 className="text-lg font-black italic uppercase text-white">{pr.exercise}</h3>
+                        <div className="flex items-baseline gap-2 mt-2">
+                          <span className="text-3xl font-black italic text-white">{pr.weight}{pr.unit || 'kg'}</span>
+                          <span className="text-sm font-bold text-slate-400">× {pr.reps} reps</span>
+                        </div>
+                        {pr.notes && (
+                          <p className="text-xs text-slate-400 italic mt-3 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+                            "{pr.notes}"
+                          </p>
+                        )}
                       </div>
-                      <h3 className="text-lg font-black italic uppercase text-white">{pr.exercise}</h3>
-                      <div className="flex items-baseline gap-2 mt-2">
-                        <span className="text-3xl font-black italic text-white">{pr.weight}{pr.unit || 'kg'}</span>
-                        <span className="text-sm font-bold text-slate-400">× {pr.reps} reps</span>
-                      </div>
-                      {pr.notes && (
-                        <p className="text-xs text-slate-400 italic mt-3 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
-                          "{pr.notes}"
-                        </p>
-                      )}
-                    </div>
 
-                    <div className="pt-4 mt-4 border-t border-slate-800/80 flex items-center justify-between">
-                      <button
-                        onClick={() => setSelectedCertPR(pr)}
-                        className="bg-purple-600/20 hover:bg-purple-600 text-purple-300 hover:text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
-                      >
-                        <Share2 className="w-3.5 h-3.5" /> Certificate
-                      </button>
-                      {pr.videoUrl && (
+                      <div className="pt-4 mt-4 border-t border-slate-800/80 flex items-center justify-between">
                         <button
-                          onClick={() => setVideoModalUrl(pr.videoUrl)}
-                          className="bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
+                          onClick={() => setSelectedCertPR(pr)}
+                          className="bg-purple-600/20 hover:bg-purple-600 text-purple-300 hover:text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
                         >
-                          <Video className="w-3.5 h-3.5" /> Watch Proof
+                          <Share2 className="w-3.5 h-3.5" /> Certificate
                         </button>
-                      )}
+                        {pr.videoUrl && (
+                          <button
+                            onClick={() => setVideoModalUrl(pr.videoUrl)}
+                            className="bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
+                          >
+                            <Video className="w-3.5 h-3.5" /> Watch Proof
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -715,31 +928,46 @@ export default function ClientPortal() {
           {activeTab === 'history' && (
             <div className="space-y-4">
               <h2 className="text-2xl font-black italic uppercase tracking-tight mb-2">Completed Session Logs</h2>
-              <div className="space-y-3">
-                {clientWorkouts.map(w => (
-                  <div key={w.id} className="bg-slate-900/40 border border-slate-800 p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[9px] font-black px-2 py-0.5 rounded uppercase">
-                          {w.status}
-                        </span>
-                        <span className="text-xs text-slate-400 font-bold">{w.date}</span>
+              {clientWorkouts.length === 0 ? (
+                <div className="bg-slate-900/40 border border-slate-800 p-12 rounded-3xl text-center space-y-3">
+                  <Clock className="w-10 h-10 text-slate-600 mx-auto" />
+                  <h3 className="text-base font-black italic uppercase text-white">No Completed Logs Found</h3>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    {searchQuery ? `No sessions matching "${searchQuery}"` : `No completed workout sessions found.`}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {clientWorkouts.map(w => (
+                    <div key={w.id} className="bg-slate-900/40 border border-slate-800 p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <div className="flex items-center gap-2 mb-1 flex-wrap">
+                          <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[9px] font-black px-2 py-0.5 rounded uppercase">
+                            {w.status}
+                          </span>
+                          {(isAllClients || w.clientName) && (
+                            <span className="text-[10px] font-black text-purple-300 bg-purple-500/10 border border-purple-500/20 px-2 py-0.5 rounded-md">
+                              {w.clientName}
+                            </span>
+                          )}
+                          <span className="text-xs text-slate-400 font-bold">{w.date}</span>
+                        </div>
+                        <h4 className="text-base font-black italic text-white uppercase">{w.title}</h4>
+                        <p className="text-xs text-slate-400 mt-1">
+                          {w.exercises} Exercises Completed • Total Volume: <span className="text-purple-400 font-bold">{w.volume}</span>
+                        </p>
                       </div>
-                      <h4 className="text-base font-black italic text-white uppercase">{w.title}</h4>
-                      <p className="text-xs text-slate-400 mt-1">
-                        {w.exercises} Exercises Completed • Total Volume: <span className="text-purple-400 font-bold">{w.volume}</span>
-                      </p>
-                    </div>
 
-                    <div className="flex items-center gap-3">
-                      <div className="bg-slate-950/80 border border-slate-800 px-3 py-2 rounded-xl text-center">
-                        <span className="text-[9px] text-slate-500 font-black uppercase block">Duration</span>
-                        <span className="text-xs font-bold text-white">{w.duration}</span>
+                      <div className="flex items-center gap-3">
+                        <div className="bg-slate-950/80 border border-slate-800 px-3 py-2 rounded-xl text-center">
+                          <span className="text-[9px] text-slate-500 font-black uppercase block">Duration</span>
+                          <span className="text-xs font-bold text-white">{w.duration}</span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -751,15 +979,25 @@ export default function ClientPortal() {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {upcomingSchedule.map((sch, idx) => (
                     <div key={idx} className="bg-slate-900/40 border border-slate-800 p-5 rounded-2xl">
-                      <span className="text-[10px] font-black text-indigo-400 bg-indigo-500/10 px-2.5 py-1 rounded-full uppercase">
-                        {sch.day}
-                      </span>
-                      <h3 className="text-base font-black italic text-white uppercase mt-3">{sch.title}</h3>
+                      <div className="flex justify-between items-center mb-2 gap-2">
+                        <span className="text-[10px] font-black text-indigo-400 bg-indigo-500/10 px-2.5 py-1 rounded-full uppercase">
+                          {sch.day}
+                        </span>
+                        {sch.clientName && (
+                          <span className="text-[10px] font-black text-purple-300 bg-purple-500/10 border border-purple-500/20 px-2 py-0.5 rounded-md truncate max-w-[130px]">
+                            {sch.clientName}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-base font-black italic text-white uppercase mt-2">{sch.title}</h3>
                       <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5 text-slate-500" /> {sch.time}
                       </p>
-                      <button className="mt-4 w-full bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold py-2 rounded-xl transition-all">
-                        View Session Plan
+                      <button 
+                        onClick={() => setSelectedSessionPlan(sch)}
+                        className="mt-4 w-full bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 text-xs font-bold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5"
+                      >
+                        <Eye className="w-4 h-4" /> View Session Plan
                       </button>
                     </div>
                   ))}
@@ -769,7 +1007,7 @@ export default function ClientPortal() {
                   <Calendar className="w-10 h-10 text-indigo-400/60 mx-auto" />
                   <h3 className="text-base font-black italic uppercase text-white">No Active Program Calendar</h3>
                   <p className="text-xs text-slate-400 max-w-md mx-auto">
-                    There are no scheduled workouts currently assigned to {activeClient.name}. Once a program is assigned, daily workout plans will appear here automatically.
+                    {searchQuery ? `No workouts matching "${searchQuery}"` : `There are no scheduled workouts currently assigned to ${activeClient?.name || 'selected view'}. Once a program is assigned, active workouts will automatically appear here.`}
                   </p>
                 </div>
               )}
@@ -835,6 +1073,91 @@ export default function ClientPortal() {
         <div className="fixed bottom-6 right-6 z-[200] bg-emerald-500 text-slate-950 px-5 py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider shadow-2xl flex items-center gap-3 animate-bounce border border-emerald-300">
           <CheckCircle2 className="w-5 h-5" />
           <span>{exportToast}</span>
+        </div>
+      )}
+
+      {/* SESSION PLAN MODAL */}
+      {selectedSessionPlan && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl p-6 sm:p-8 shadow-2xl relative my-8">
+            <button 
+              onClick={() => setSelectedSessionPlan(null)}
+              className="absolute right-6 top-6 text-slate-500 hover:text-white transition-colors"
+            >
+              <X className="w-6 h-6" />
+            </button>
+
+            <div className="flex items-center gap-3 mb-6">
+              <div className="w-12 h-12 bg-indigo-500/10 border border-indigo-500/30 rounded-2xl flex items-center justify-center text-indigo-400 shrink-0">
+                <Dumbbell className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-indigo-400">
+                  {selectedSessionPlan.programName || 'Training Program'} • {selectedSessionPlan.day}
+                </p>
+                <h2 className="text-2xl font-black italic uppercase text-white mt-0.5">
+                  {selectedSessionPlan.title}
+                </h2>
+              </div>
+            </div>
+
+            {selectedSessionPlan.workout?.exercises && selectedSessionPlan.workout.exercises.length > 0 ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between text-xs font-black uppercase text-slate-400 tracking-wider pb-2 border-b border-slate-800">
+                  <span>Prescribed Exercises</span>
+                  <span className="text-indigo-400">{selectedSessionPlan.workout.exercises.length} Total Exercises</span>
+                </div>
+
+                <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1">
+                  {selectedSessionPlan.workout.exercises.map((ex, idx) => (
+                    <div key={idx} className="bg-slate-950/80 border border-slate-800/80 p-4 rounded-2xl">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <span className="w-7 h-7 rounded-xl bg-indigo-500/10 text-indigo-400 text-xs font-black flex items-center justify-center border border-indigo-500/20 shrink-0">
+                            {idx + 1}
+                          </span>
+                          <h4 className="text-sm font-bold text-white italic uppercase">{ex.name || `Exercise ${idx + 1}`}</h4>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs font-black text-indigo-300 bg-indigo-500/10 px-3 py-1 rounded-xl border border-indigo-500/20 shrink-0">
+                          <span>{ex.targetSets || ex.sets || 3} Sets</span>
+                          <span>×</span>
+                          <span>{ex.targetReps || ex.reps || '10-12'} Reps</span>
+                        </div>
+                      </div>
+
+                      {(ex.notes || ex.targetWeight || ex.weight) && (
+                        <div className="mt-3 pt-2.5 border-t border-slate-800/60 flex flex-wrap items-center justify-between text-xs text-slate-400 gap-2">
+                          {ex.targetWeight || ex.weight ? (
+                            <span className="font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                              Target Weight: {ex.targetWeight || ex.weight}
+                            </span>
+                          ) : null}
+                          {ex.notes && <p className="text-slate-400 italic text-[11px] bg-slate-900/60 px-3 py-1.5 rounded-xl border border-slate-800/60">{ex.notes}</p>}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="bg-slate-950/50 border border-slate-800/60 p-8 rounded-2xl text-center space-y-2">
+                <Dumbbell className="w-10 h-10 text-indigo-400/50 mx-auto mb-1" />
+                <h4 className="text-sm font-bold text-white uppercase italic">Session Block Overview</h4>
+                <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
+                  Active training block in <span className="text-indigo-300 font-bold">{selectedSessionPlan.programName || 'assigned program'}</span>. Consult your coach for detailed reps and weight progression guidelines.
+                </p>
+              </div>
+            )}
+
+            <div className="mt-6 pt-4 border-t border-slate-800 flex justify-end">
+              <button
+                onClick={() => setSelectedSessionPlan(null)}
+                className="bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider px-6 py-2.5 rounded-xl shadow-lg shadow-indigo-600/20 transition-all"
+              >
+                Close Plan
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
