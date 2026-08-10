@@ -4,7 +4,7 @@ import { ScrollText, Plus, Trash2, Save, ChevronRight, Dumbbell, X, ArrowUp, Arr
 import { db } from '../firebase/config';
 import { collection, addDoc, query, where, onSnapshot, serverTimestamp, deleteDoc, doc, orderBy, updateDoc, getDoc, getDocs } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
-import { subscribeToCoachClients } from '../utils/clientUtils';
+import { subscribeToCoachClients, toJsDate } from '../utils/clientUtils';
 
 const EXERCISE_LIBRARY = [
   "Barbell Squat", "Goblet Squat", "Front Squat", "Leg Press", "Leg Extension", "Leg Curl",
@@ -568,7 +568,7 @@ function Programs() {
                   </p>
                   {program.lastUpdated && (
                     <p className="text-[9px] text-slate-600 font-black uppercase mt-1 tracking-widest">
-                      Last Modified: {program.lastUpdated.toDate ? program.lastUpdated.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Just now'}
+                      Last Modified: {toJsDate(program.lastUpdated)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) || 'Just now'}
                     </p>
                   )}
                 </div>
@@ -867,7 +867,7 @@ function Programs() {
                         {version.isLatest && <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">Current Version</span>}
                       </div>
                       <p className="text-slate-500 text-[9px] font-black uppercase">
-                        {version.createdAt?.toDate ? version.createdAt.toDate().toLocaleDateString() : 'Original'}
+                        {toJsDate(version.createdAt)?.toLocaleDateString() || 'Original'}
                       </p>
                     </div>
                     <p className="text-slate-300 text-xs font-bold uppercase tracking-wide mb-3">{version.workouts?.length} Workouts • {version.workouts?.reduce((acc, w) => acc + (w.exercises?.length || 0), 0)} Exercises</p>

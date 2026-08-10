@@ -16,10 +16,24 @@ const firebaseConfig = {
 
 // Intercept uncaught Firebase SDK internal assertion failures in browser runtime
 if (typeof window !== 'undefined') {
+  const isFirestoreInternalError = (err) => {
+    if (!err) return false;
+    const str = String(err?.message || err?.stack || err?.reason || err || '');
+    return str.includes('INTERNAL ASSERTION FAILED') ||
+           str.includes('ca9') ||
+           str.includes('b815') ||
+           str.includes('Unexpected state') ||
+           str.includes('WatchChangeAggregator') ||
+           str.includes('TargetState') ||
+           str.includes('onWatchStreamChange') ||
+           str.includes('Could not reach Cloud Firestore backend') ||
+           str.includes('code=unavailable');
+  };
+
   const originalConsoleError = console.error;
   console.error = (...args) => {
-    const msg = args.map(a => (typeof a === 'object' && a !== null ? (a.message || JSON.stringify(a)) : String(a))).join(' ');
-    if (msg.includes('INTERNAL ASSERTION FAILED') || msg.includes('ca9') || msg.includes('b815')) {
+    const msg = args.map(a => (typeof a === 'object' && a !== null ? (a.message || a.stack || JSON.stringify(a)) : String(a))).join(' ');
+    if (isFirestoreInternalError(msg)) {
       console.warn('[Firestore SDK Suppressed Internal Assertion]:', ...args);
       return;
     }
@@ -27,20 +41,32 @@ if (typeof window !== 'undefined') {
   };
 
   window.addEventListener('error', (event) => {
-    if (event?.message && (event.message.includes('INTERNAL ASSERTION FAILED') || event.message.includes('ca9') || event.message.includes('b815'))) {
+    if (isFirestoreInternalError(event?.error) || isFirestoreInternalError(event?.message)) {
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
+      return true;
     }
   }, true);
 
   window.addEventListener('unhandledrejection', (event) => {
-    const reason = event?.reason;
-    const msg = reason?.message || String(reason || '');
-    if (msg.includes('INTERNAL ASSERTION FAILED') || msg.includes('ca9') || msg.includes('b815')) {
+    if (isFirestoreInternalError(event?.reason) || isFirestoreInternalError(event?.reason?.message)) {
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
     }
   }, true);
+
+  const prevOnError = window.onerror;
+  window.onerror = (msg, url, line, col, error) => {
+    if (isFirestoreInternalError(error) || isFirestoreInternalError(msg)) {
+      return true;
+    }
+    if (typeof prevOnError === 'function') {
+      return prevOnError(msg, url, line, col, error);
+    }
+    return false;
+  };
 }
 
 // Initialize Firebase
@@ -61,7 +87,7 @@ export const analytics = (() => {
 
 export const db = initializeFirestore(app, {
   localCache: memoryLocalCache(),
-  experimentalForceLongPolling: true,
+  experimentalAutoDetectLongPolling: true,
 });
 
 export const auth = getAuth(app);

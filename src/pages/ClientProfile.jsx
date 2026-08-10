@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { db } from '../firebase/config';
 import { doc, getDoc, updateDoc, deleteDoc, collection, query, where, orderBy, getDocs, addDoc, serverTimestamp, onSnapshot, limit } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
+import { toJsDate, updateClientData } from '../utils/clientUtils';
 import Sidebar from '../components/layout/Sidebar';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { 
@@ -185,29 +186,38 @@ function ClientProfile() {
     const fetchClient = async () => {
       if (!currentUser || !clientId) return;
       try {
-        let docSnap = await getDoc(doc(db, 'clients', clientId));
-        if (!docSnap.exists()) {
-          docSnap = await getDoc(doc(db, 'athletes', clientId));
+        let docSnap;
+        try { docSnap = await getDoc(doc(db, 'clients', clientId)); } catch (e) { /* ignore */ }
+        if (!docSnap || !docSnap.exists()) {
+          try { docSnap = await getDoc(doc(db, 'athletes', clientId)); } catch (e) { /* ignore */ }
         }
-        if (!docSnap.exists()) {
-          docSnap = await getDoc(doc(db, 'users', clientId));
+        if (!docSnap || !docSnap.exists()) {
+          try { docSnap = await getDoc(doc(db, 'users', clientId)); } catch (e) { /* ignore */ }
         }
 
-        if (docSnap.exists()) {
+        if (docSnap && docSnap.exists()) {
           const data = docSnap.data();
           setClient(data);
           setNewGoalData(prev => ({ ...prev, unit: data.unitPreference || 'kg' }));
           setEditData(data);
         } else {
-          navigate('/');
+          // Check local storage before redirecting
+          try {
+            const localClients = JSON.parse(localStorage.getItem('lakas_clients') || '[]');
+            const foundLocal = localClients.find(c => c.id === clientId);
+            if (foundLocal) {
+              setClient(foundLocal);
+              setEditData(foundLocal);
+            } else {
+              navigate('/');
+            }
+          } catch (e) {
+            navigate('/');
+          }
         }
       } catch (error) {
-        if (error.code === 'permission-denied') {
-          console.warn("Athlete access denied or athlete no longer exists.");
-        } else {
-          console.error("fetchClient Error", error);
-        }
-        navigate('/'); // Redirect to roster if permissions fail or error occurs
+        console.warn("fetchClient notice:", error?.message || error);
+        navigate('/');
       } finally {
         setLoading(false);
       }
@@ -218,14 +228,16 @@ function ClientProfile() {
       try {
         const q = query(
           collection(db, 'sessions'),
-          where('clientId', '==', clientId),
-          where('coachId', '==', currentUser.uid),
-          orderBy('date', 'desc')
+          where('clientId', '==', clientId)
         );
         const querySnapshot = await getDocs(q);
-        setSessions(querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+        const list = querySnapshot.docs
+          .map(doc => ({ id: doc.id, ...doc.data() }))
+          .filter(s => !s.coachId || s.coachId === currentUser.uid)
+          .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+        setSessions(list);
       } catch (error) {
-        console.error("fetchSessions Error", error);
+        console.warn("fetchSessions notice:", error?.message || error);
       }
     };
 
@@ -292,7 +304,7 @@ function ClientProfile() {
 
   const activityData = React.useMemo(() => {
     const days = [];
-    const sessionDates = sessions.map(s => s.date?.toDate().toDateString());
+    const sessionDates = sessions.map(s => toJsDate(s.date)?.toDateString()).filter(Boolean);
     for (let i = 34; i >= 0; i--) {
       const date = new Date();
       date.setDate(date.getDate() - i);
@@ -305,10 +317,11 @@ function ClientProfile() {
     return sessions
       .map((s, index) => {
         const totalVolume = s.exercises.reduce((acc, ex) => 
-          acc + ex.sets.reduce((sAcc, s) => sAcc + ((parseFloat(s.weight) || 0) * (parseInt(s.reps) || 0)), 0)
+          acc + ex.sets.reduce((sAcc, set) => sAcc + ((parseFloat(set.weight) || 0) * (parseInt(set.reps) || 0)), 0)
         , 0);
-        const displayDate = s.date?.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) || 'Logged';
-        return { displayDate, volume: totalVolume, timestamp: s.date?.toMillis() || Date.now(), chartKey: `${displayDate}-${index}` };
+        const jsDate = toJsDate(s.date);
+        const displayDate = jsDate ? jsDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Logged';
+        return { displayDate, volume: totalVolume, timestamp: jsDate ? jsDate.getTime() : Date.now(), chartKey: `${displayDate}-${index}` };
       })
       .sort((a, b) => a.timestamp - b.timestamp);
   }, [sessions]);
@@ -316,9 +329,9 @@ function ClientProfile() {
   const assignmentsWithStats = React.useMemo(() => {
     return allAssignments.map(a => {
       const start = new Date(a.startDate + 'T00:00:00');
-      const end = a.completedAt?.toDate() || new Date();
+      const end = toJsDate(a.completedAt) || new Date();
       const blockSessions = sessions.filter(s => {
-        const d = s.date?.toDate();
+        const d = toJsDate(s.date);
         return d && d >= start && (a.status === 'active' || d <= end);
       });
       const totalExpected = (parseInt(a.durationWeeks) || 4) * (a.trainingDays?.length || 0);
@@ -337,8 +350,9 @@ function ClientProfile() {
     return sessions
       .filter(s => s.calories || s.protein)
       .map((s, index) => {
-        const displayDate = s.date?.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) || 'Logged';
-        return { displayDate, calories: s.calories || 0, protein: s.protein || 0, timestamp: s.date?.toMillis() || Date.now(), chartKey: `${displayDate}-${index}` };
+        const jsDate = toJsDate(s.date);
+        const displayDate = jsDate ? jsDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Logged';
+        return { displayDate, calories: s.calories || 0, protein: s.protein || 0, timestamp: jsDate ? jsDate.getTime() : Date.now(), chartKey: `${displayDate}-${index}` };
       })
       .sort((a, b) => a.timestamp - b.timestamp);
   }, [sessions]);
@@ -347,16 +361,20 @@ function ClientProfile() {
     if (!client) return [];
     const dataPoints = [];
     const startWeight = parseFloat(client.initialWeight);
+    const createdDate = toJsDate(client.createdAt);
     if (!isNaN(startWeight) && startWeight > 0) {
-      dataPoints.push({ date: 'Start', weight: Number(startWeight), timestamp: (client.createdAt?.toMillis() || 0) - 1 });
+      dataPoints.push({ date: 'Start', weight: Number(startWeight), timestamp: (createdDate ? createdDate.getTime() : 0) - 1 });
     }
     const historicalWeights = sessions
       .filter(s => s.bodyWeight !== undefined && s.bodyWeight !== null && !isNaN(parseFloat(s.bodyWeight)))
-      .map(s => ({
-        date: s.date?.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) || 'Logged',
-        weight: Number(s.bodyWeight),
-        timestamp: s.date?.toMillis() || Date.now()
-      }));
+      .map(s => {
+        const jsDate = toJsDate(s.date);
+        return {
+          date: jsDate ? jsDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Logged',
+          weight: Number(s.bodyWeight),
+          timestamp: jsDate ? jsDate.getTime() : Date.now()
+        };
+      });
     const uniqueDayData = [...dataPoints, ...historicalWeights]
       .sort((a, b) => a.timestamp - b.timestamp)
       .reduce((acc, current) => {
@@ -403,7 +421,7 @@ function ClientProfile() {
           const r = parseInt(set.reps) || 0;
           const e1rm = r > 1 ? w * (1 + r / 30) : w;
           if (w > 0 && (!pbs[exerciseName] || e1rm > pbs[exerciseName].e1rm)) {
-            pbs[exerciseName] = { name: ex.name, weight: w, reps: r, e1rm, date: session.date?.toDate() };
+            pbs[exerciseName] = { name: ex.name, weight: w, reps: r, e1rm, date: toJsDate(session.date) };
           }
         });
       });
@@ -476,8 +494,9 @@ function ClientProfile() {
         const ex = s.exercises.find(e => e.name.toLowerCase() === selectedExProgress.toLowerCase());
         const weights = ex.sets.map(set => parseFloat(set.weight) || 0).filter(w => w > 0);
         const maxWeight = weights.length > 0 ? Math.max(...weights) : 0;
-        const displayDate = s.date?.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-        return { displayDate, weight: maxWeight, timestamp: s.date?.toMillis(), chartKey: `${displayDate}-${index}` };
+        const jsDate = toJsDate(s.date);
+        const displayDate = jsDate ? jsDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Logged';
+        return { displayDate, weight: maxWeight, timestamp: jsDate ? jsDate.getTime() : Date.now(), chartKey: `${displayDate}-${index}` };
       })
       .filter(d => d.weight > 0)
       .sort((a, b) => a.timestamp - b.timestamp);
@@ -554,7 +573,7 @@ function ClientProfile() {
         caloriesTarget: parseInt(editData.caloriesTarget) || 0, 
         proteinTarget: parseInt(editData.proteinTarget) || 0 
       };
-      await updateDoc(doc(db, 'clients', clientId), data); setClient(data); setIsEditing(false); alert('Updated!');
+      await updateClientData(clientId, data); setClient(data); setIsEditing(false); alert('Updated!');
     } catch (e) { alert('Update failed.'); }
   };
 
@@ -563,7 +582,7 @@ function ClientProfile() {
     if (window.confirm(isArchiving ? "Archive this athlete? They will be moved to the Past Athletes list." : "Restore this athlete to the active roster?")) {
       const newStatus = isArchiving ? 'archived' : 'active';
       try {
-        await updateDoc(doc(db, 'clients', clientId), { status: newStatus });
+        await updateClientData(clientId, { status: newStatus });
         setClient(prev => ({ ...prev, status: newStatus }));
       } catch (e) {
         alert("Status update failed.");
@@ -827,8 +846,11 @@ function ClientProfile() {
                         return pb ? Math.min(100, Math.round((pb.weight / goal.target) * 100)) : 0;
                       }
                       if (goal.type === 'habit') {
-                        const start = goal.createdAt?.toDate() || new Date();
-                        const logged = sessions.filter(s => s.date?.toDate() >= start).length;
+                        const start = toJsDate(goal.createdAt) || new Date();
+                        const logged = sessions.filter(s => {
+                          const sDate = toJsDate(s.date);
+                          return sDate && sDate >= start;
+                        }).length;
                         const total = (goal.target || 0) * (goal.duration || 1);
                         return total > 0 ? Math.min(100, Math.round((logged / total) * 100)) : 0;
                       }
@@ -923,7 +945,7 @@ function ClientProfile() {
                 <div key={session.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
                   <div onClick={() => setExpandedSession(expandedSession === session.id ? null : session.id)} className="p-6 flex justify-between items-center cursor-pointer hover:bg-zinc-800/50">
                     <div>
-                      <p className="text-white font-bold text-lg">{session.date?.toDate().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p>
+                      <p className="text-white font-bold text-lg">{toJsDate(session.date)?.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) || 'Logged Session'}</p>
                       <p className="text-zinc-500 text-xs font-bold uppercase tracking-wider mt-1">{session.exercises.length} Exercises • {session.duration || '--'} MIN</p>
                     </div>
                     <div className="text-indigo-500 font-black uppercase text-xs tracking-widest bg-indigo-500/10 px-3 py-1 rounded-full border border-indigo-500/20">{expandedSession === session.id ? 'Close' : 'View Details'}</div>
@@ -1252,7 +1274,7 @@ function ClientProfile() {
                     sessions.map(s => (
                       <div key={s.id} className="bg-zinc-900 border border-zinc-800 p-5 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                         <div>
-                          <h4 className="text-base font-bold text-white">{s.date?.toDate().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h4>
+                          <h4 className="text-base font-bold text-white">{toJsDate(s.date)?.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) || 'Logged Session'}</h4>
                           <p className="text-xs text-zinc-400 mt-1">{s.exercises.length} Exercises • {s.duration || '--'} MIN</p>
                         </div>
                         <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full flex items-center gap-1">

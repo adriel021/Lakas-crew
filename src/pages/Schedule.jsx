@@ -5,7 +5,7 @@ import { Calendar, Clock, User, ChevronRight, CheckCircle2, AlertCircle, Trash2,
 import { db } from '../firebase/config';
 import { collection, query, where, onSnapshot, orderBy, deleteDoc, doc } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
-import { subscribeToCoachClients } from '../utils/clientUtils';
+import { subscribeToCoachClients, toJsDate } from '../utils/clientUtils';
 
 function Schedule() {
   const { currentUser } = useAuth();
@@ -99,10 +99,10 @@ function Schedule() {
       }
 
       // Calculate Sessions Logged specifically during this block
-      const blockSessions = sessions.filter(s => 
-        s.clientId === a.clientId && 
-        s.date?.toDate() >= start
-      ).length;
+      const blockSessions = sessions.filter(s => {
+        const sDate = toJsDate(s.date);
+        return s.clientId === a.clientId && sDate && sDate >= start;
+      }).length;
 
       const end = new Date(start);
       end.setDate(start.getDate() + (weeks * 7)); // Calculate end date
@@ -123,10 +123,10 @@ function Schedule() {
       const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       const todayDayName = dayNames[now.getDay()];
       const isExpectedToday = a.trainingDays?.includes(todayDayName);
-      const isLoggedToday = sessions.some(s => 
-        s.clientId === a.clientId && 
-        s.date?.toDate().toDateString() === now.toDateString()
-      );
+      const isLoggedToday = sessions.some(s => {
+        const sDate = toJsDate(s.date);
+        return s.clientId === a.clientId && sDate && sDate.toDateString() === now.toDateString();
+      });
 
       // Final safety check for end date before calling toISOString
       const safeEndDate = !isNaN(end.getTime()) ? end.toISOString().split('T')[0] : 'N/A';
@@ -167,7 +167,10 @@ function Schedule() {
       const dayName = dayNames[date.getDay()];
 
       // Find completed sessions on this day
-      const completed = sessions.filter(s => s.date?.toDate().toDateString() === dateString);
+      const completed = sessions.filter(s => {
+        const sDate = toJsDate(s.date);
+        return sDate && sDate.toDateString() === dateString;
+      });
 
       // Find planned sessions on this day (based on active assignments)
       const planned = processedAssignments.filter(a => {

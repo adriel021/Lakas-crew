@@ -57,19 +57,13 @@ function Login() {
     }
   }, [currentUser, navigate]);
 
-  // Fetch available coaches from Firestore users collection with real-time listener & local storage sync
+  // Fetch available coaches from Firestore users & coaches collections with real-time listener
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'users'), (snap) => {
-      const firestoreCoaches = snap.docs
-        .filter(d => {
-          const r = (d.data().role || d.data().userRole || '').toLowerCase();
-          return r.includes('coach') || d.data().isCoach === true;
-        })
-        .map(d => ({
-          id: d.id,
-          name: d.data().fullName || d.data().displayName || d.data().name || d.data().email || 'Coach',
-          email: d.data().email || ''
-        }));
+    let firestoreCoachesUsers = [];
+    let firestoreCoachesList = [];
+
+    const updateCombinedCoaches = () => {
+      const firestoreCoaches = [...firestoreCoachesUsers, ...firestoreCoachesList];
 
       let localCoaches = [];
       try {
@@ -78,20 +72,24 @@ function Login() {
         localCoaches = [];
       }
 
-      // Merge & prioritize registered/local coaches at the top of the list
+      // Merge & prioritize live registered coaches at the top of the dropdown list
       const combined = [];
-      localCoaches.forEach(lc => {
-        if (!combined.some(c => c.id === lc.id || (lc.email && c.email.toLowerCase() === lc.email.toLowerCase()))) {
-          combined.push(lc);
-        }
-      });
+      
+      // 1. First add live Firestore registered coaches
       firestoreCoaches.forEach(fc => {
         if (!combined.some(c => c.id === fc.id || (fc.email && c.email.toLowerCase() === fc.email.toLowerCase()))) {
           combined.push(fc);
         }
       });
 
-      // Include currentUser if they are a coach
+      // 2. Add local storage coaches if missing
+      localCoaches.forEach(lc => {
+        if (!combined.some(c => c.id === lc.id || (lc.email && c.email.toLowerCase() === lc.email.toLowerCase()))) {
+          combined.push(lc);
+        }
+      });
+
+      // 3. Include currentUser if they are a coach
       if (currentUser && (currentUser.role || '').toLowerCase().includes('coach')) {
         if (!combined.some(c => c.id === currentUser.uid || (currentUser.email && c.email.toLowerCase() === currentUser.email.toLowerCase()))) {
           combined.unshift({
@@ -102,6 +100,7 @@ function Login() {
         }
       }
 
+      // 4. Demo fallback coach at the bottom for quick testing
       if (!combined.some(c => c.id === 'demo-coach-123')) {
         combined.push({
           id: 'demo-coach-123',
@@ -112,25 +111,41 @@ function Login() {
 
       setCoachesList(combined);
       setSelectedCoachId(prev => (combined.some(c => c.id === prev) ? prev : combined[0].id));
+    };
+
+    const unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
+      firestoreCoachesUsers = snap.docs
+        .filter(d => {
+          const r = (d.data().role || d.data().userRole || '').toLowerCase();
+          return r.includes('coach') || d.data().isCoach === true;
+        })
+        .map(d => ({
+          id: d.id,
+          name: d.data().fullName || d.data().displayName || d.data().name || d.data().email || 'Coach',
+          email: d.data().email || ''
+        }));
+      updateCombinedCoaches();
     }, (err) => {
-      console.warn("Fetch coaches error:", err);
-      let localCoaches = [];
-      try {
-        localCoaches = JSON.parse(localStorage.getItem('lakas_coaches') || '[]');
-      } catch (e) {}
-      const fallback = [
-        ...localCoaches,
-        {
-          id: 'demo-coach-123',
-          name: 'Demo Coach (Head Coach)',
-          email: 'coach@lakasfit.com'
-        }
-      ];
-      setCoachesList(fallback);
-      setSelectedCoachId(prev => (fallback.some(c => c.id === prev) ? prev : fallback[0].id));
+      console.warn("Fetch users coaches notice:", err);
+      updateCombinedCoaches();
     });
 
-    return () => unsub();
+    const unsubCoaches = onSnapshot(collection(db, 'coaches'), (snap) => {
+      firestoreCoachesList = snap.docs.map(d => ({
+        id: d.id,
+        name: d.data().fullName || d.data().displayName || d.data().name || d.data().email || 'Coach',
+        email: d.data().email || ''
+      }));
+      updateCombinedCoaches();
+    }, (err) => {
+      console.warn("Fetch coaches notice:", err);
+      updateCombinedCoaches();
+    });
+
+    return () => {
+      unsubUsers();
+      unsubCoaches();
+    };
   }, [currentUser]);
 
   const handleAuthSubmit = async (e) => {
@@ -181,21 +196,41 @@ function Login() {
 
           // 1. Save user record to Firestore doc
           try {
-            await setDoc(doc(db, 'users', res.user.uid), {
+            const isCoachRole = role === 'coach';
+            const userDocPayload = {
               uid: res.user.uid,
               fullName: fullName.trim(),
               displayName: fullName.trim(),
               name: fullName.trim(),
               email: email,
-              role: role,
+              role: isCoachRole ? 'COACH' : 'CLIENT',
+              status: 'ACTIVE',
+              isPublic: true,
               coachId: role === 'client' ? chosenCoach.id : null,
               assignedCoachId: role === 'client' ? chosenCoach.id : null,
               coachName: role === 'client' ? chosenCoach.name : null,
               coachEmail: role === 'client' ? chosenCoach.email : null,
               createdAt: new Date().toISOString()
-            });
+            };
+
+            await setDoc(doc(db, 'users', res.user.uid), userDocPayload, { merge: true });
+
+            if (isCoachRole) {
+              await setDoc(doc(db, 'coaches', res.user.uid), {
+                id: res.user.uid,
+                uid: res.user.uid,
+                fullName: fullName.trim(),
+                displayName: fullName.trim(),
+                name: fullName.trim(),
+                email: email,
+                role: 'COACH',
+                status: 'ACTIVE',
+                isPublic: true,
+                createdAt: new Date().toISOString()
+              }, { merge: true });
+            }
           } catch (dbErr) {
-            console.warn('Firestore user doc creation notice:', dbErr);
+            console.warn('Firestore user/coach doc creation notice:', dbErr);
           }
 
           // If Coach, save to local storage list so they are immediately available for Athlete signup
@@ -319,19 +354,37 @@ function Login() {
         // Store user role and assigned coach in Firestore if new user
         try {
           const userObjName = result.user.displayName || 'Coach User';
+          const isCoachRole = role === 'coach';
           await setDoc(doc(db, 'users', result.user.uid), {
             uid: result.user.uid,
             fullName: userObjName,
             displayName: userObjName,
             name: userObjName,
             email: result.user.email,
-            role: role || 'coach',
+            role: isCoachRole ? 'COACH' : 'CLIENT',
+            status: 'ACTIVE',
+            isPublic: true,
             coachId: role === 'client' ? chosenCoach.id : null,
             assignedCoachId: role === 'client' ? chosenCoach.id : null,
             coachName: role === 'client' ? chosenCoach.name : null,
             coachEmail: role === 'client' ? chosenCoach.email : null,
             lastLogin: new Date().toISOString()
           }, { merge: true });
+
+          if (isCoachRole) {
+            await setDoc(doc(db, 'coaches', result.user.uid), {
+              id: result.user.uid,
+              uid: result.user.uid,
+              fullName: userObjName,
+              displayName: userObjName,
+              name: userObjName,
+              email: result.user.email,
+              role: 'COACH',
+              status: 'ACTIVE',
+              isPublic: true,
+              lastLogin: new Date().toISOString()
+            }, { merge: true });
+          }
 
           if (role === 'coach') {
             try {

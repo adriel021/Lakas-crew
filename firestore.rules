@@ -2,9 +2,52 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Match any collection and subcollection in the database
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Users Collection - Public read allowed for Coach profiles so onboarding Athletes can select available coaches
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow update, delete: if isOwner(userId);
+    }
+
+    // Coaches Collection - Public roster of available coaches
+    match /coaches/{coachId} {
+      allow read: if true;
+      allow create, update: if isAuthenticated() && request.auth.uid == coachId;
+      allow delete: if isOwner(coachId);
+    }
+
+    // Clients & Athletes Collections
+    match /clients/{clientId} {
+      allow read, write: if isAuthenticated();
+    }
+    
+    match /athletes/{athleteId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // Assignments & Relationships
+    match /assignments/{assignmentId} {
+      allow read, write: if isAuthenticated();
+    }
+    
+    match /programAssignments/{assignmentId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // Default fallback rule for other collections
     match /{document=**} {
       allow read, write: if true;
     }
   }
 }
+

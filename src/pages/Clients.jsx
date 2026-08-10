@@ -4,7 +4,7 @@ import { db } from '../firebase/config';
 import { collection, addDoc, serverTimestamp, query, where, onSnapshot, orderBy, doc, updateDoc, deleteDoc, getDocs } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
-import { subscribeToCoachClients, saveClientToLocal } from '../utils/clientUtils';
+import { subscribeToCoachClients, saveClientToLocal, updateClientData } from '../utils/clientUtils';
 import { 
   Users, 
   Search, 
@@ -307,9 +307,11 @@ function Clients() {
     const isArchiving = currentStatus !== 'archived';
     const newStatus = isArchiving ? 'archived' : 'active';
     try {
-      await updateDoc(doc(db, 'clients', clientId), {
+      await updateClientData(clientId, {
         status: newStatus
       });
+      // Update local clients state immediately for instant feedback
+      setClients(prev => prev.map(c => c.id === clientId ? { ...c, status: newStatus } : c));
     } catch (error) {
       console.error("Error updating status:", error);
       alert("Failed to update athlete status.");

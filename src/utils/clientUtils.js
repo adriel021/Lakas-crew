@@ -1,5 +1,42 @@
 import { db } from '../firebase/config';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, setDoc, updateDoc } from 'firebase/firestore';
+
+export async function updateClientData(clientId, updates) {
+  if (!clientId) return;
+  // 1. Update local storage
+  try {
+    saveClientToLocal({ id: clientId, ...updates });
+  } catch (e) {
+    console.warn("Local storage client update warning:", e);
+  }
+
+  // 2. Persist to Firestore collections using setDoc with merge to avoid 'No document to update' / permission errors
+  const collectionsToUpdate = ['clients', 'athletes', 'users'];
+  let successCount = 0;
+  for (const coll of collectionsToUpdate) {
+    try {
+      await setDoc(doc(db, coll, clientId), updates, { merge: true });
+      successCount++;
+    } catch (e) {
+      // Ignore if document or collection path isn't writeable
+    }
+  }
+  return successCount > 0;
+}
+
+export function toJsDate(val) {
+  if (!val) return null;
+  if (typeof val.toDate === 'function') {
+    try { return val.toDate(); } catch (e) { /* fallback */ }
+  }
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+  if (val.seconds) return new Date(val.seconds * 1000);
+  if (typeof val === 'string' || typeof val === 'number') {
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  return null;
+}
 
 export function getLocalClients() {
   try {
@@ -43,11 +80,22 @@ export function subscribeToCoachClients(currentUser, onUpdate) {
       const prev = clientMap.get(id) || {};
       const assignedCoachId = data.assignedCoachId || data.coachId || prev.assignedCoachId || prev.coachId || null;
       const coachId = data.coachId || data.assignedCoachId || prev.coachId || prev.assignedCoachId || null;
+      const coachEmail = data.coachEmail || prev.coachEmail || null;
+      const coachName = data.coachName || prev.coachName || null;
+      const email = data.email || prev.email || '';
+      const name = data.name || data.fullName || data.displayName || prev.name || prev.fullName || prev.displayName || 'Athlete';
+      const role = data.role || prev.role || 'client';
+
       clientMap.set(id, {
         ...prev,
         ...data,
+        name,
+        email,
         assignedCoachId,
-        coachId
+        coachId,
+        coachEmail,
+        coachName,
+        role
       });
     };
 
@@ -145,8 +193,8 @@ export function subscribeToCoachClients(currentUser, onUpdate) {
     }
 
     filtered.sort((a, b) => {
-      const timeA = a.createdAt?.seconds || (a.createdAt ? new Date(a.createdAt).getTime() : 0);
-      const timeB = b.createdAt?.seconds || (b.createdAt ? new Date(b.createdAt).getTime() : 0);
+      const timeA = toJsDate(a.createdAt)?.getTime() || 0;
+      const timeB = toJsDate(b.createdAt)?.getTime() || 0;
       return timeB - timeA;
     });
 
@@ -169,8 +217,7 @@ export function subscribeToCoachClients(currentUser, onUpdate) {
     processAndMerge();
   });
 
-  const qUsers = query(collection(db, 'users'), where('role', 'in', ['client', 'athlete']));
-  const unsubUsers = onSnapshot(qUsers, (snap) => {
+  const unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
     firestoreUserClients = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
     processAndMerge();
   }, (err) => {

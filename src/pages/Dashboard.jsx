@@ -4,7 +4,7 @@ import { db } from '../firebase/config';
 import { collection, query, where, onSnapshot, orderBy, limit } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
-import { subscribeToCoachClients } from '../utils/clientUtils';
+import { subscribeToCoachClients, toJsDate } from '../utils/clientUtils';
 import { 
   Trophy, 
   Users, 
@@ -188,8 +188,14 @@ function Dashboard() {
   const coachingStats = useMemo(() => {
     const nowTime = new Date().getTime();
     const activeRoster = clients.filter(c => (c.status || 'active') === 'active');
-    const activeCount = activeRoster.filter(c => (nowTime - (c.lastWorkout?.toDate().getTime() || 0)) <= 7 * 24 * 60 * 60 * 1000).length;
-    const attention = activeRoster.filter(c => (nowTime - (c.lastWorkout?.toDate().getTime() || 0)) > 4 * 24 * 60 * 60 * 1000 || !c.lastWorkout).length;
+    const activeCount = activeRoster.filter(c => {
+      const lwDate = toJsDate(c.lastWorkout);
+      return lwDate && (nowTime - lwDate.getTime()) <= 7 * 24 * 60 * 60 * 1000;
+    }).length;
+    const attention = activeRoster.filter(c => {
+      const lwDate = toJsDate(c.lastWorkout);
+      return !lwDate || (nowTime - lwDate.getTime()) > 4 * 24 * 60 * 60 * 1000;
+    }).length;
     return { active: activeCount, attention };
   }, [clients]);
 
@@ -232,14 +238,20 @@ function Dashboard() {
     
     clients.forEach(c => {
       if (c.createdAt) {
-        const diff = today.getTime() - c.createdAt.toDate().getTime();
-        if (diff < (72 * 60 * 60 * 1000) && diff > 0) list.push({ id: `${c.id}-n`, emoji: '👋', name: c.name, label: 'New Athlete Joined', date: 'RECENT', clientId: c.id });
+        const cDate = toJsDate(c.createdAt);
+        if (cDate) {
+          const diff = today.getTime() - cDate.getTime();
+          if (diff < (72 * 60 * 60 * 1000) && diff > 0) list.push({ id: `${c.id}-n`, emoji: '👋', name: c.name, label: 'New Athlete Joined', date: 'RECENT', clientId: c.id });
+        }
       }
     });
 
     assignments.forEach(a => {
       const start = new Date(a.startDate + 'T00:00:00');
-      const blockSessions = allSessions.filter(s => s.clientId === a.clientId && s.date?.toDate() >= start).length;
+      const blockSessions = allSessions.filter(s => {
+        const sDate = toJsDate(s.date);
+        return s.clientId === a.clientId && sDate && sDate >= start;
+      }).length;
       const totalExpected = (parseInt(a.durationWeeks) || 4) * (a.trainingDays?.length || 0);
       if (totalExpected > 0 && blockSessions >= totalExpected) {
         const client = clients.find(c => c.id === a.clientId);
@@ -283,9 +295,9 @@ function Dashboard() {
     clients.filter(c => (c.status || 'active') === 'active').forEach(c => {
       const weightSessions = allSessions
         .filter(s => s.clientId === c.id && s.bodyWeight)
-        .sort((a, b) => (b.date?.toMillis() || 0) - (a.date?.toMillis() || 0));
+        .sort((a, b) => ((toJsDate(b.date)?.getTime() || 0) - (toJsDate(a.date)?.getTime() || 0)));
       
-      const lastWeightDate = weightSessions[0]?.date?.toDate();
+      const lastWeightDate = toJsDate(weightSessions[0]?.date);
       const fiveDaysAgo = new Date(today.getTime() - 5 * 24 * 60 * 60 * 1000);
 
       if (!lastWeightDate || lastWeightDate < fiveDaysAgo) {
@@ -310,7 +322,7 @@ function Dashboard() {
     const data = daysOrder.map(day => ({ day, activeCount: 0, prCount: 0, dailyVolume: 0 }));
     const dailyAthletes = {};
     weeklySessions.forEach(session => {
-      const date = session.date?.toDate();
+      const date = toJsDate(session.date);
       if (!date) return;
       let dIdx = date.getDay();
       dIdx = dIdx === 0 ? 6 : dIdx - 1;
@@ -444,7 +456,20 @@ function Dashboard() {
           <div className="space-y-3">
             {validatedRecentSessions.length > 0 ? validatedRecentSessions.map((session) => (
               <WorkoutItem 
-                key={session.id} emoji="💪" title={clientsMap[session.clientId]?.name || 'Unknown'} hasPR={checkIfSessionHasPR(session)} volume={`${(session.exercises?.reduce((acc, ex) => acc + (ex.sets?.reduce((sAcc, s) => sAcc + ((parseFloat(s.weight) || 0) * (parseInt(s.reps) || 0)), 0) || 0), 0) / 1000).toFixed(1)}K`} intensity={3} meta={{ date: session.date?.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), time: session.date?.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), duration: `${session.duration}m`, count: session.exercises?.length || 0, lift: session.exercises?.[0]?.name || 'Mixed' }} onClick={() => navigate(`/client/${session.clientId}`)}
+                key={session.id} 
+                emoji="💪" 
+                title={clientsMap[session.clientId]?.name || 'Unknown'} 
+                hasPR={checkIfSessionHasPR(session)} 
+                volume={`${(session.exercises?.reduce((acc, ex) => acc + (ex.sets?.reduce((sAcc, s) => sAcc + ((parseFloat(s.weight) || 0) * (parseInt(s.reps) || 0)), 0) || 0), 0) / 1000).toFixed(1)}K`} 
+                intensity={3} 
+                meta={{ 
+                  date: toJsDate(session.date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) || 'Recent', 
+                  time: toJsDate(session.date)?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) || '', 
+                  duration: `${session.duration}m`, 
+                  count: session.exercises?.length || 0, 
+                  lift: session.exercises?.[0]?.name || 'Mixed' 
+                }} 
+                onClick={() => navigate(`/client/${session.clientId}`)}
               />
             )) : <p className="text-slate-600 italic text-[10px] uppercase font-black text-center py-10 tracking-widest">No Recent Activity Detected</p>}
           </div>
